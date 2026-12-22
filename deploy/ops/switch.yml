@@ -1,0 +1,13 @@
+- name: Switch isolated release
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Start only the designated expert project
+      ansible.builtin.command:
+        argv: [docker, compose, --project-name, "mma-expert-{{ target }}", -f, "{{ directory }}/compose.json", up, --detach, --no-build, --pull, never, --remove-orphans]
+      changed_when: true
+    - name: Verify the browser and business flow
+      ansible.builtin.command:
+        argv: "{{ [ansible_playbook_python, directory + '/smoke.py', '--port', port | string, '--model', model, '--origin', origin, '--live', live | ternary('true','false')] + (infer | ternary(['--infer'], [])) }}"
+      changed_when: false

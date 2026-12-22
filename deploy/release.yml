@@ -1,0 +1,112 @@
+name: Expert demo
+run-name: ${{ inputs.operation }} · ${{ inputs.target }} · ${{ github.actor }}
+
+'on':
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Действие
+        required: true
+        default: plan
+        type: choice
+        options: [plan, deploy, rollback, stop]
+      target:
+        description: Экземпляр гостевой версии
+        required: true
+        default: demo
+        type: choice
+        options: [demo, production]
+      model:
+        description: Модель локального сервиса
+        type: choice
+        required: true
+        default: 'qwen3.5:27b-q4_K_M'
+        options: ['qwen3.5:27b-q4_K_M', 'qwen4']
+      live:
+        description: Запускать генерацию с проверкой на учебном деле
+        type: boolean
+        default: false
+      gliner:
+        description: Извлечение сущностей GLiNER2.5
+        type: boolean
+        default: false
+      nli:
+        description: Классификация статуса mDeBERTa
+        type: boolean
+        default: false
+      jobs:
+        description: Одновременные задания
+        type: choice
+        default: '1'
+        required: true
+        options: ['1', '2', '3']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mma-local-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event.repository.private == true && github.ref == 'refs/heads/main' && github.repository == vars.MMA_CONTROL_REPOSITORY && vars.MMA_RUNNER_LABEL != ''
+    runs-on: [self-hosted, linux, x64, "${{ vars.MMA_RUNNER_LABEL }}"]
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout release tools
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: control
+          persist-credentials: false
+      - name: Verify release tools
+        working-directory: control
+        run: |
+          python3 -B -m unittest discover -s ops/tests
+          terraform fmt -check ops/terraform
+          ansible-playbook --syntax-check -i localhost, ops/build.yml
+          ansible-playbook --syntax-check -i localhost, ops/switch.yml
+      - name: Validate approved commit
+        if: inputs.operation == 'plan' || inputs.operation == 'deploy'
+        env:
+          APPROVED: ${{ vars.MMA_APPROVED_SHA }}
+          SOURCE_REPO: ${{ vars.MMA_APP_REPOSITORY }}
+        run: |
+          [[ "$SOURCE_REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]
+          [[ "$APPROVED" =~ ^[0-9a-f]{40}$ ]] || { echo 'Set MMA_APPROVED_SHA to the reviewed commit on main'; exit 1; }
+      - name: Checkout application history
+        if: inputs.operation == 'plan' || inputs.operation == 'deploy'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ vars.MMA_APP_REPOSITORY }}
+          ref: main
+          path: app
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select approved source
+        if: inputs.operation == 'plan' || inputs.operation == 'deploy'
+        working-directory: app
+        env:
+          APPROVED: ${{ vars.MMA_APPROVED_SHA }}
+        run: |
+          [[ "$APPROVED" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$APPROVED" HEAD
+          git checkout --detach "$APPROVED"
+          test "$(git rev-parse HEAD)" = "$APPROVED"
+          test -f expert/gateway/pom.xml
+      - name: Apply selected operation
+        env:
+          OPERATION: ${{ inputs.operation }}
+          TARGET: ${{ inputs.target }}
+          MODEL: ${{ inputs.model }}
+          LIVE: ${{ inputs.live }}
+          GLINER: ${{ inputs.gliner }}
+          NLI: ${{ inputs.nli }}
+          JOBS: ${{ inputs.jobs }}
+        run: |
+          umask 077
+          python3 -B control/ops/release.py "$OPERATION" --target "$TARGET" --model "$MODEL" \
+            --source "$GITHUB_WORKSPACE/app" --live "$LIVE" --gliner "$GLINER" --nli "$NLI" --concurrency "$JOBS"

@@ -1,0 +1,220 @@
+variable "hostname" {
+  type    = string
+  default = "example.invalid"
+  validation {
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.hostname))
+    error_message = "Use a plain DNS name."
+  }
+}
+
+variable "llm_port" {
+  type    = number
+  default = 8090
+  validation {
+    condition     = contains([8090, 11434], var.llm_port)
+    error_message = "Unsupported inference port."
+  }
+}
+
+variable "target" {
+  type = string
+  validation {
+    condition     = contains(["demo", "production"], var.target)
+    error_message = "Choose demo or production."
+  }
+}
+
+variable "release" {
+  type = string
+  validation {
+    condition     = can(regex("^[a-f0-9]{12}-[0-9]{1,20}$", var.release))
+    error_message = "Use an immutable release tag."
+  }
+}
+
+variable "live" {
+  type    = bool
+  default = false
+}
+
+variable "model" {
+  type    = string
+  default = "qwen4"
+  validation {
+    condition     = contains(["qwen4", "qwen3.5:27b-q4_K_M"], var.model)
+    error_message = "Select an approved local model."
+  }
+}
+
+variable "revision" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.revision == "" || can(regex("^[a-f0-9]{64}$", var.revision))
+    error_message = "The model fingerprint must be a SHA-256 digest."
+  }
+}
+
+variable "gliner" {
+  type    = bool
+  default = false
+}
+
+variable "nli" {
+  type    = bool
+  default = false
+}
+
+variable "concurrency" {
+  type    = number
+  default = 1
+  validation {
+    condition     = contains([1, 2, 3], var.concurrency)
+    error_message = "Choose 1, 2 or 3 workers."
+  }
+}
+
+variable "weights" {
+  type    = string
+  default = "/srv/mma-expert/weights"
+  validation {
+    condition     = can(regex("^/(srv|opt|home)/[a-zA-Z0-9_/-]+$", var.weights))
+    error_message = "Specify a dedicated model directory."
+  }
+}
+
+locals {
+  public = var.target == "production"
+  port   = local.public ? 18180 : 18181
+  origin = local.public ? "https://${var.hostname}" : "http://127.0.0.1:18181"
+  common = {
+    restart      = "unless-stopped"
+    read_only    = true
+    init         = true
+    cap_drop     = ["ALL"]
+    security_opt = ["no-new-privileges:true"]
+    pids_limit   = 192
+    logging      = { driver = "local", options = { "max-size" = "5m", "max-file" = "3" } }
+    tmpfs        = ["/tmp:size=128m,mode=1777,noexec,nosuid"]
+  }
+  gateway = merge(local.common, {
+    image       = "mma-expert-gateway:${var.release}"
+    pull_policy = "never"
+    ports       = ["127.0.0.1:${local.port}:8080"]
+    networks    = ["edge", "analysis"]
+    cpus        = 1.5
+    mem_limit   = "768m"
+    environment = {
+      DEMO_MODEL             = var.model
+      DEMO_ORIGIN            = local.origin
+      DEMO_SECURE_COOKIE     = tostring(local.public)
+      DEMO_TRUST_PROXY       = tostring(local.public)
+      DEMO_LIVE              = tostring(var.live)
+      DEMO_WORKER_URL        = "http://worker:8000"
+      DEMO_SESSION_MINUTES   = "30"
+      DEMO_CONCURRENCY       = tostring(var.concurrency)
+      DEMO_SESSIONS          = "128"
+      DEMO_STARTS_PER_MINUTE = "5"
+      DEMO_RUNS_PER_HOUR     = "3"
+      DEMO_QUEUE             = "4"
+      DEMO_TIMEOUT_SECONDS   = "210"
+      JAVA_TOOL_OPTIONS      = "-XX:MaxRAMPercentage=65 -XX:ActiveProcessorCount=2"
+    }
+  })
+  worker = merge(local.common, {
+    image       = "mma-expert-worker:${var.release}"
+    pull_policy = "never"
+    networks    = ["analysis"]
+    depends_on  = ["model"]
+    cpus        = 4
+    mem_limit   = var.gliner || var.nli ? "10g" : "2g"
+    environment = {
+      DEMO_MODEL              = var.model
+      DEMO_ENGINE             = var.llm_port == 11434 ? "ollama" : "openai"
+      DEMO_MODEL_REVISION     = var.revision
+      DEMO_LLM_TIMEOUT        = "180"
+      DEMO_LLM_URL            = "http://model:8090/v1"
+      DEMO_GLINER             = tostring(var.gliner)
+      DEMO_NLI                = tostring(var.nli)
+      DEMO_CONCURRENCY        = tostring(var.concurrency)
+      HF_HUB_OFFLINE          = "1"
+      TRANSFORMERS_OFFLINE    = "1"
+      HF_HOME                 = "/tmp/hf"
+      OMP_NUM_THREADS         = "2"
+      OPENBLAS_NUM_THREADS    = "1"
+      TOKENIZERS_PARALLELISM  = "false"
+      PYTHONDONTWRITEBYTECODE = "1"
+    }
+    volumes = [for name, enabled in { gliner = var.gliner, nli = var.nli } : {
+      type      = "bind"
+      source    = "${var.weights}/${name}"
+      target    = "/models/${name}"
+      read_only = true
+      bind      = { create_host_path = false }
+    } if enabled]
+  })
+  proxy = merge(local.common, {
+    image      = "nginx:1.28-alpine"
+    entrypoint = ["nginx", "-g", "daemon off;"]
+    mem_limit  = "64m"
+    cpus       = 0.30
+    user       = "0:0"
+  })
+  bridge = {
+    model = merge(local.proxy, {
+      networks   = ["analysis"]
+      depends_on = ["loopback"]
+      volumes    = ["./model.conf:/etc/nginx/nginx.conf:ro", "bus:/bus:ro"]
+    })
+    loopback = merge(local.proxy, {
+      network_mode = "host"
+      volumes      = ["./loopback.conf:/etc/nginx/nginx.conf:ro", "bus:/bus"]
+    })
+    worker = local.worker
+  }
+  stack = {
+    name     = "mma-expert-${var.target}"
+    services = merge({ gateway = local.gateway }, { for k, v in local.bridge : k => v if var.live })
+    networks = { edge = {}, analysis = { internal = true } }
+    volumes  = { for k in ["bus"] : k => {} if var.live }
+  }
+}
+
+resource "local_file" "stack" {
+  filename        = "${path.root}/compose.json"
+  content         = jsonencode(local.stack)
+  file_permission = "0600"
+  lifecycle {
+    precondition {
+      condition     = !local.public || !endswith(var.hostname, ".invalid")
+      error_message = "Production requires a configured public hostname."
+    }
+    precondition {
+      condition     = var.live ? var.revision != "" : !var.gliner && !var.nli
+      error_message = "Live mode requires a model fingerprint. Optional models require live mode."
+    }
+  }
+}
+
+resource "local_file" "bridge" {
+  for_each        = var.live ? toset(["loopback", "model"]) : toset([])
+  filename        = "${path.root}/${each.key}.conf"
+  file_permission = "0644"
+  content = templatefile("${path.module}/bridge.tftpl", {
+    models_path = var.llm_port == 11434 ? "/api/tags" : "/v1/models"
+    chat_path   = var.llm_port == 11434 ? "/api/chat" : "/v1/chat/completions"
+    port        = var.llm_port
+    listen      = each.key == "model" ? "8090" : "unix:/bus/model.sock"
+    upstream    = each.key == "model" ? "unix:/bus/model.sock" : "127.0.0.1:${var.llm_port}"
+  })
+}
+
+resource "local_file" "ingress" {
+  filename        = "${path.root}/public-location.conf"
+  file_permission = "0644"
+  content         = templatefile("${path.module}/public-location.tftpl", { hostname = var.hostname })
+}
+
+output "profile" {
+  value = { origin = local.origin, port = local.port, release = var.release, live = var.live, model = var.model, revision = var.revision, gliner = var.gliner, nli = var.nli, concurrency = var.concurrency }
+}
