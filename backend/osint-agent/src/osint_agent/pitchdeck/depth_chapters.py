@@ -392,6 +392,7 @@ async def prepare(client, rec, docs, data, memo, progress):
         record["seal"] = fingerprint(record)
     if (context.get("topic") or {}).get("topic"):
         from copy import deepcopy
+
         from . import qualification_review
 
         market = deepcopy(next((ch for ch in memo["chapters"] if ch["id"] == "market"), {}))

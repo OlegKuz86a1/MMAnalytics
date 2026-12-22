@@ -16,7 +16,8 @@ from .checkpoints import checkpoint
 
 SIGNALS = {
     "spec": r"техническ\w* (?:требован|задани|услови|регламент)|требования к|стандарт организац|"
-    r"приёмочн|приемочн|должн\w* (?:соответств|выдерж|обеспеч)|спецификаци|specification|shall meet",
+    r"приёмочн|приемочн|должн\w* (?:соответств|выдерж|обеспеч)|спецификаци"
+    r"|specification|shall meet",
     "register": r"реестр|перечень|допуск|допущен|разрешен|разрешён|аттестов|одобрен|"
     r"квалифицированн\w* производител|approved (?:vendor|product|supplier)|qualified products",
     "trial": r"испытани|сравнени|сравнительн|эксперимент|опыт эксплуатации|наработк|"
@@ -150,7 +151,7 @@ async def fetch(queries, step, profile):
         docs = {}
         for kind, answer in answers:
             for entry in answer.get("items") or []:
-                url = public.clean(entry["url"])
+                url = public.clean(entry.get("url") or "")
                 if not url or not ds.allowed(entry, profile):
                     continue
                 doc = docs.setdefault(
@@ -196,12 +197,14 @@ async def refine(profile, offers):
     tasks = []
     if not public_term(topic):
         return {}
-    for name in sorted(names, key=lambda n: n in labels(offers))[:6]:
+    known = labels(offers)
+    for name in sorted(names, key=lambda n: n in known)[:6]:
         tasks.append(
             (
                 "trial",
                 "ru_exa",
-                f'"{name}" {topic} результаты ОПИ сравнительные испытания условия применения -site:{names[name]}',
+                f'"{name}" {topic} результаты ОПИ сравнительные испытания '
+                f"условия применения -site:{names[name]}",
             )
         )
     for abbr in re.findall(r"\b[А-ЯЁ]{3,5}\b", topic)[:1]:
@@ -210,7 +213,8 @@ async def refine(profile, offers):
                 (
                     "register",
                     "ru_exa",
-                    f"{abbr} {topic} перечень разрешенных к применению изделий марок список допущенной продукции filetype:pdf",
+                    f"{abbr} {topic} перечень разрешенных к применению изделий марок "
+                    "список допущенной продукции filetype:pdf",
                 ),
                 (
                     "trial",

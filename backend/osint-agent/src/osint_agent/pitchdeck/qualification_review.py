@@ -18,27 +18,33 @@ RULES = json.loads(
 )
 MODEL = re.compile(r"\b[A-ZА-Я]{2,10}[-]?\d{1,5}[A-ZА-Я]?\b")
 METHOD = re.compile(
-    r"сравн\w*|различн\w* (?:тип|мар|производител)|относительно|по сравнению|контрольн\w+ (?:образ|групп)|compar(?:ed|ison)",
+    r"сравн\w*|различн\w* (?:тип|мар|производител)|относительно|по сравнению"
+    r"|контрольн\w+ (?:образ|групп)|compar(?:ed|ison)",
     re.I,
 )
 RESULT = re.compile(
-    r"результат|по итогам|установлено|выявлено|показал|завершил|испыта[нл]|проработа|наблюдал|наработк|достиг|выдержал|прош[её]л|proved|tested|test results",
+    r"результат|по итогам|установлено|выявлено|показал|завершил|испыта[нл]|проработа"
+    r"|наблюдал|наработк|достиг|выдержал|прош[её]л|proved|tested|test results",
     re.I,
 )
 APPLIED = re.compile(
-    r"допущен[аоы]? (?:к|для)|разреш[её]н[аоы]? (?:к|для)|перечень (?:допущенных|разреш[её]нных)|реестр (?:одобренных|аттестованных)|approved (?:products|suppliers|vendors)",
+    r"допущен[аоы]? (?:к|для)|разреш[её]н[аоы]? (?:к|для)|перечень (?:допущенных"
+    r"|разреш[её]нных)|реестр (?:одобренных|аттестованных)|approved (?:products|suppliers|vendors)",
     re.I,
 )
 REVOKED = re.compile(
-    r"исключ[её]|аннулир|не (?:допущен|прош[её]л|разреш)|приостанов|ист[её]к|отозван|отмен[её]н|прекращ[её]н|не действует|отказано|запрещ|withdrawn|revoked|expired",
+    r"исключ[её]|аннулир|не (?:допущен|прош[её]л|разреш)|приостанов|ист[её]к|отозван"
+    r"|отмен[её]н|прекращ[её]н|не действует|отказано|запрещ|withdrawn|revoked|expired",
     re.I,
 )
 INVALID = re.compile(
-    r"контракт|купил|внедрил|прямо[йгму] конкурент|конкурирует|побед|отгруз|закупил|оплат|продал|лидер|гарантир|заказал|поставил|поставлен|выиграл|превосход",
+    r"контракт|купил|внедрил|прямо[йгму] конкурент|конкурирует|побед|отгруз|закупил"
+    r"|оплат|продал|лидер|гарантир|заказал|поставил|поставлен|выиграл|превосход",
     re.I,
 )
 BIBLIO = re.compile(
-    r"(?im)^\s*(?:литература|список (?:использованн\w+ )?(?:литературы|источников)|references|библиографический список)(?:\s|$)"
+    r"(?im)^\s*(?:литература|список (?:использованн\w+ )?(?:литературы|источников)"
+    r"|references|библиографический список)(?:\s|$)"
 )
 DATE = re.compile(r"\b(\d\d)\.(\d\d)\.(20\d\d)\b")
 
@@ -98,7 +104,10 @@ def passages(doc, profile, issuers, names):
     vocab = qs.ex.vocabulary(profile)
 
     pattern = r"\b(?:" + "|".join(re.escape(n) for n in hints) + r")\b" if hints else r"(?!)"
-    pattern += r"|\b(?:производител[ья]|изготовител[ья]|производства|изготовлено|под маркой|предприятие|сопоставление|разных марок|различных производителей)\b"
+    pattern += (
+        r"|\b(?:производител[ья]|изготовител[ья]|производства|изготовлено"
+        r"|под маркой|предприятие|сопоставление|разных марок|различных производителей)\b"
+    )
     if buyer:
         pattern += r"|" + qs.SIGNALS["spec"].pattern + "|" + APPLIED.pattern
     terms = re.compile(pattern, re.I)
@@ -108,7 +117,8 @@ def passages(doc, profile, issuers, names):
         if BIBLIO.search(t):
             continue
         for match in re.finditer(
-            r"\b([A-ZА-Я]{2,10}[-]?\d{1,5}[A-ZА-Я]?)\b[^.]{0,80}(?:manufactured by|производства|изготовител[ья])\s+([\w-]+)",
+            r"\b([A-ZА-Я]{2,10}[-]?\d{1,5}[A-ZА-Я]?)\b[^.]{0,80}(?:manufactured by"
+            r"|производства|изготовител[ья])\s+([\w-]+)",
             d.flatten(re.sub(r"(?<=[а-яёa-z])-\s+(?=[а-яёa-z])", "", t)),
         ):
             if match[2].lower() in {t.lower() for t in hints}:
@@ -237,7 +247,8 @@ def admission(q, buyer, brand, code, today):
     if not re.search(r"\b(?:реестр|перечень|список)\b", q, re.I):
         return False
     valid = re.search(
-        r"(?:действ\w*|допуск\w*|срок\w*)[^.]{0,40}(?:с\s+(\d\d\.\d\d\.20\d\d)\s+)?(?:до|по)\s+(\d\d\.\d\d\.20\d\d)",
+        r"(?:действ\w*|допуск\w*|срок\w*)[^.]{0,40}(?:с\s+(\d\d\.\d\d\.20\d\d)\s+)?"
+        r"(?:до|по)\s+(\d\d\.\d\d\.20\d\d)",
         q,
         re.I,
     )
@@ -364,7 +375,8 @@ def assess(row, answer, today):
         ):
             return
         if not re.search(
-            r"одинаков|одн\w* услови|одновременн|сравнительн\w* испытан|общей методик|в рамках одн|сравнивал|параллельн",
+            r"одинаков|одн\w* услови|одновременн|сравнительн\w* испытан|общей методик"
+            r"|в рамках одн|сравнивал|параллельн",
             q,
             re.I,
         ):
@@ -383,16 +395,16 @@ def assess(row, answer, today):
     )
 
 
-def narrow_input(entry,kind):
+def narrow_input(entry, kind):
     # Avoid mixing the result with a different measurement or a neighbouring standard.
-    text=entry["quote"]
-    if kind=="test":
-        sentences=re.split(r"(?<=[.!?])\s+(?=[А-ЯA-Z])",text)
-        if len(sentences)>2 and len(" ".join(sentences[:2]))>150:
-            text=" ".join(sentences[:2])
-    if kind=="requirement":
-        text=re.split(r"(?<=\.)\s+\d+\.\d+\.?\s+[А-ЯA-Z]",text,1)[0]
-    return dict(entry,quote=text,kind=kind)
+    text = entry["quote"]
+    if kind == "test":
+        sentences = re.split(r"(?<=[.!?])\s+(?=[А-ЯA-Z])", text)
+        if len(sentences) > 2 and len(" ".join(sentences[:2])) > 150:
+            text = " ".join(sentences[:2])
+    if kind == "requirement":
+        text = re.split(r"(?<=\.)\s+\d+\.\d+\.?\s+[А-ЯA-Z]", text, maxsplit=1)[0]
+    return dict(entry, quote=text, kind=kind)
 
 
 async def verify(client, pool, profile):
@@ -422,16 +434,17 @@ async def verify(client, pool, profile):
     accepted = [x for k, x in approved.items() if review.get(k, {}).get("verdict") == "exact"]
     # One independent re-extraction after a veto. The original answer stays rejected.
     retry = {
-        k: narrow_input(inputs(pool,profile)[k],approved[k]["kind"])
+        k: narrow_input(inputs(pool, profile)[k], approved[k]["kind"])
         for k in approved
         if k in review and review[k].get("verdict") in ("overreach", "unclear")
     }
     if retry:
         changed = await ask(client, "narrow", retry, SCAN)
         for k in retry:
-            original=pool[int(k[1:])]
-            reduced=dict(original,src=dict(original["src"],quote=retry[k]["quote"]))
-            if approved[k]["kind"] not in ("test","requirement"):continue
+            original = pool[int(k[1:])]
+            reduced = dict(original, src=dict(original["src"], quote=retry[k]["quote"]))
+            if approved[k]["kind"] not in ("test", "requirement"):
+                continue
             x = assess(reduced, changed.get(k), date.today())
             if (
                 not x
@@ -460,7 +473,75 @@ async def verify(client, pool, profile):
             )
             if opinion.get(k, {}).get("verdict") == "exact":
                 accepted.append(x)
+    # Do not publish a rejected interpretation. A bounded question can still name
+    # two literal test conditions for the same model, with the original references.
+    pending = {}
+    seen = {x["code"] for x in accepted}
+    own = profile.get("domain", "").split(".")[0]
+    for k in retry:
+        x = approved[k]
+        if (
+            x["kind"] == "test"
+            and x["code"]
+            and x["code"] not in seen
+            and x["brand"].casefold() == own.casefold()
+            and retry[k]["quote"].count(x["code"]) >= 2
+        ):
+            pending[k] = retry[k]
+    if not pending:
+        return accepted
+    factors = await ask(client, "criteria", pending, d.fields(first=d.STRING, second=d.STRING))
+    for k in pending:
+        if k not in factors:
+            continue
+        if question := comparison_question(approved[k], pending[k]["quote"], factors[k]):
+            accepted.append(question)
     return accepted
+
+
+def criterion_present(text, quote):
+    """Allow case inflection only in a question. Check the same adjacent words in source order."""
+    if text in quote:
+        return True
+    if not re.fullmatch(r"[а-яёА-ЯЁ]+(?: [а-яёА-ЯЁ]+){1,4}", text):
+        return False
+    vocab = qs.ex.eis_market._vocab()
+
+    def normal(word):
+        return vocab.parse(word.lower())[0].normal_form
+
+    target = list(map(normal, text.split()))
+    for sentence in re.findall(r"[а-яёА-ЯЁ]+(?: [а-яёА-ЯЁ]+)+", quote):
+        tokens = list(map(normal, sentence.split()))
+        if any(tokens[i : i + len(target)] == target for i in range(len(tokens) - len(target) + 1)):
+            return True
+    return False
+
+
+def comparison_question(proposal, quote, item):
+    a, b = item.get("first"), item.get("second")
+    if not all(
+        isinstance(s, str)
+        and re.fullmatch(r"[а-яёА-ЯЁa-zA-Z -]{7,52}", s)
+        and 2 <= len(s.split()) <= 5
+        and criterion_present(s, quote)
+        for s in (a, b)
+    ):
+        return
+    if a in b or b in a or not dp.contains(quote, [proposal["code"]]):
+        return
+    if not any(quote in ref["quote"] for ref in proposal["sources"]):
+        return
+    mark = proposal["brand"] + " " + proposal["code"]
+    return dict(
+        proposal,
+        kind="criteria",
+        text=(
+            f"Запросите у команды протокол для {mark}. "
+            f"Сравните с аналогами два фактора из исследования — {a} и {b}. "
+            "Какие результаты получили в каждом случае?"
+        ),
+    )
 
 
 def operator_match(row, cases, own):
@@ -533,7 +614,7 @@ async def overlaps(client, findings, cases, profile):
             and not d.BAD.search(s)
             and dp.contains(s, [brand])
             for s, t, brand in zip(
-                pair, [item["case"], item["trial"]], [own, x["code"] or x["brand"]],strict=True
+                pair, [item["case"], item["trial"]], [own, x["code"] or x["brand"]], strict=True
             )
         ):
             continue
@@ -574,7 +655,8 @@ async def prepare(client, profile, execution, offers, cases, progress):
         issuers=len(issuers),
         buyers=len(actors),
         sections=len(pool),
-        verified=len(findings),
+        verified=sum(x["kind"] != "criteria" for x in findings),
+        questions=sum(x["kind"] == "criteria" for x in findings),
         common=sum(bool(x.get("overlap")) for x in findings),
         **{
             k: sum(x["kind"] == k for x in findings)
@@ -621,9 +703,7 @@ def insert(ch, review):
         if match := x.get("overlap"):
             sources.append(match["source"])
             title = "Один эксплуатант для двух решений"
-            text += (
-                f" Другой источник описывает применение «{match['project']}» у того же оператора."
-            )
+            text += f" У того же оператора отдельно применяли «{match['project']}»."
             if match["relation"] == "different":
                 text += " Это разные изделия. Их взаимозаменяемость не доказана."
             else:
@@ -639,12 +719,15 @@ def insert(ch, review):
             title = "Требования заказчика" if x["owner"] else "Технические условия для сравнения"
             text += " Сверьте эти условия с протоколом испытаний проекта."
             if not x["owner"]:
-                text += " В этом документе нет подтверждения допуска у заказчика."
+                text += " Для проверки допуска нужна запись в реестре заказчика."
         elif x["kind"] == "comparison":
             title = "Сравнительное испытание"
             text += " Результат относится к испытанным образцам и условиям опыта."
+        elif x["kind"] == "criteria":
+            title = "Что сравнить в протоколах испытаний"
+            text = x["text"]
         elif subject:
-            title = "Где ограничены свойства продукта"
+            title = "Что показала проверка изделия"
             text += " Для оценки ресурса в других условиях нужен отдельный протокол."
         else:
             title = "Кандидат по результатам испытаний"
@@ -667,7 +750,7 @@ def insert(ch, review):
             )
             for i, r in zip(places, same, strict=True):
                 rows[i] = r
-    if ch["id"] == "product":
+    if ch["id"] == "product" and any(a["qualification"] == "test" for a in additions):
         for row in ch["checks"]:
             if re.search(
                 r"\b(?:единственн\w*|только один)\b.{0,55}\b(?:полев\w*|испыта\w*)",
@@ -675,7 +758,7 @@ def insert(ch, review):
                 re.I,
             ):
                 row.update(
-                    text=additions[0]["text"],
+                    text="Результаты зависят от исполнения изделия и условий испытаний.",
                     status="Частично",
                     sources=additions[0]["sources"],
                     missing=False,
