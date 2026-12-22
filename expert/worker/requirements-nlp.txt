@@ -1,0 +1,7 @@
+gliner2[local]==2.1.0
+huggingface_hub==0.36.2
+numpy==2.2.6
+peft==0.18.0
+protobuf==6.33.5
+sentencepiece==0.2.1
+transformers==4.57.6
