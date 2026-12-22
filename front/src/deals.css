@@ -1,0 +1,57 @@
+/* Hallmark · theme: custom (by request) · shape: app screen · genre: modern-minimal · material: words · nav: index · signature: documents by stage · surface: absolute */
+/* Hallmark · pre-emit critique: P5 H5 E4 S5 R5 V4 · weakest: long filenames wrap independently of stage controls. */
+.deals{min-width:0;overflow-wrap:anywhere}
+.deals .spread{flex-wrap:wrap}
+.deals .spread h1{flex:1 1 270px}
+.deals h1,.deals .deal-title{margin-block:var(--space-xs)}
+.deal-intro,.deal-data,.deal-next{margin-block:var(--space-sm);color:var(--ink-2)}
+.deal-filters,.deal-file,.deal-upload{display:flex;align-items:center;gap:var(--space-sm);flex-wrap:wrap}
+.deal-filters{margin-block:var(--space-lg)}
+.deal-filters input{flex:1 1 260px}
+.deal-filters select{flex:0 1 255px}
+.deal-rows{border-top:1px solid var(--edge);margin-block:var(--space-sm) var(--space-lg)}
+.deal-file,.deal-row{border-bottom:1px solid var(--edge);padding-block:var(--space-md)}
+.deal-row{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr) minmax(0,.66fr) auto;gap:var(--space-sm)}
+.deal-row:hover{background:var(--color-paper-2)}
+.deal-row strong{font-size:var(--text-md)}
+.deal-row small{display:block;line-height:1.55;margin-top:var(--space-2xs)}
+.deals .textlink,.deal-file a{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--field-edge)}
+.deals .textlink:hover,.deal-file a:hover{text-decoration-color:currentColor}
+.deals .cluster{column-gap:var(--space-md)}
+.deal-file a{flex:1 1 200px;display:block}
+.deal-section,.deals details{border-top:1px solid var(--edge);padding-block:var(--space-md)}
+.deal-section{margin-top:var(--space-2xs)}
+.deal-section h2{margin-bottom:var(--space-md)}
+.deal-empty{padding-block:var(--space-lg);color:var(--ink-2)}
+.deal-tabs{display:flex;gap:var(--space-2xs);flex-wrap:wrap}
+.deal-tabs a{min-height:36px;padding:var(--space-xs) var(--space-sm);border-radius:var(--r-sm)}
+.deal-tabs a:hover,.deal-tabs a[aria-current]{background:var(--tint)}
+.deal-tabs a[aria-current]{font-weight:730}
+.deal-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-md);margin-top:var(--space-lg)}
+.deal-form textarea{min-height:80px}
+.deal-wide,.deal-form [role=alert]{grid-column:1/-1}
+.deals label>:is(input,textarea,select){margin-top:var(--space-xs);font-weight:var(--body-weight)}
+.deals summary{cursor:pointer;font-size:var(--text-sm);font-weight:650}
+.deals details p{margin-block:var(--space-sm);font-size:var(--text-sm)}
+.deal-upload{align-items:flex-end;margin-bottom:var(--space-xs)}
+.deal-upload label{flex:1 1 320px;min-width:0}
+.deal-upload p{flex-basis:100%}
+.deals [role=alert]:empty{display:none}
+.deals [role=alert]:not(:empty),.deals [role=status]{background:var(--tint);padding:var(--space-sm);margin-block:var(--space-xs);font-size:var(--text-sm)}
+.deal-measures article{border-top:1px solid var(--edge);padding-block:var(--space-md)}
+.deal-measures dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-md);margin-block:var(--space-sm)}
+.deal-measures dt{color:var(--color-muted);font-size:var(--text-sm)}
+.deal-measures dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}
+@media(max-width:40rem){
+  .deal-form,.deal-measures dl{grid-template-columns:1fr}
+  .deal-measures dl div{display:flex;gap:var(--space-sm);justify-content:space-between}
+  .deal-filters select{flex-basis:100%}
+  .deal-row{grid-template-columns:minmax(0,1fr) auto}
+  .deal-row span:first-child{grid-column:1/-1}
+  .deal-row svg{display:none}
+  .deal-file a{flex-basis:100%}
+  .deal-upload input{max-width:100%}
+}
+@media print{
+  .deals :is(form,button,nav,.btn,.textlink){display:none}
+}

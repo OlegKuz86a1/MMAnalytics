@@ -8,35 +8,67 @@ client may only select among workspaces the principal is allowed to use.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from fastapi import Header, HTTPException
 
 from osint_agent.config import settings
-
-PUBLIC_WORKSPACE = "public"
+from osint_agent.knowledge.rights import (
+    PUBLIC_WORKSPACE,
+    SqlRights,
+    effective_rights,
+    is_service_role,
+)
 
 
 @dataclass(frozen=True)
 class Principal:
     name: str
-    # None → unrestricted (internal service token)
+    # None («без ограничения») имеет силу только у явной служебной роли;
+    # у обычного пользователя это «ничего не разрешено».
     allowed_workspaces: frozenset[str] | None = None
     is_service: bool = False
+    # Права на закрытые материалы сделок и этапов (замечание Astra, B2/B3):
+    # доступ ко всему фонду сам по себе не даёт прав на материалы сделки.
+    # По умолчанию пусто у обоих наборов. None («без ограничения») доходить
+    # до SQL может только от явной служебной роли — см. effective_rights().
+    allowed_deals: frozenset[str] | None = frozenset()
+    allowed_stages: frozenset[str] | None = frozenset()
+
+    def rights(self) -> SqlRights:
+        """Права для SQL-фильтров: (пространства, сделки, этапы)."""
+        return effective_rights(
+            is_service=self.is_service,
+            allowed_workspaces=self.allowed_workspaces,
+            allowed_deals=self.allowed_deals,
+            allowed_stages=self.allowed_stages,
+        )
+
+    @property
+    def is_unrestricted(self) -> bool:
+        """Явная служебная роль (is_service is True) — единственный
+        неограниченный доступ. Строка или число такой ролью не считаются."""
+        return is_service_role(self.is_service)
 
     def can_use(self, workspace_id: str | None) -> bool:
-        if self.is_service or self.allowed_workspaces is None:
+        """Пространство доступно ровно тогда, когда оно входит в права для
+        SQL: одну и ту же сверку делают и эта проверка, и фильтры запроса."""
+        spaces = self.rights()[0]
+        if spaces is None:
             return True
-        ws = workspace_id or ""
-        return ws in self.allowed_workspaces or ws == PUBLIC_WORKSPACE
+        return bool(workspace_id) and workspace_id in spaces
 
     def resolve_workspace(self, requested: str | None) -> str | None:
         """Client workspace is a selector among allowed ones, not a grant."""
-        if self.is_service or self.allowed_workspaces is None:
+        spaces = self.rights()[0]
+        if spaces is None:
             return requested
+        if not spaces:
+            # Права не выдавали: не разрешено ни одно пространство, включая public.
+            raise HTTPException(403, detail="workspace access denied")
         if requested is None or requested == "":
             # default: first allowed private workspace, else public
-            priv = sorted(w for w in self.allowed_workspaces if w != PUBLIC_WORKSPACE)
+            priv = sorted(w for w in spaces if w != PUBLIC_WORKSPACE)
             return priv[0] if priv else PUBLIC_WORKSPACE
         if not self.can_use(requested):
             raise HTTPException(403, detail="workspace access denied")

@@ -1,0 +1,248 @@
+{
+  "checked": "2026-12-17",
+  "sectors": [
+    {
+      "ru": [
+        "манометры",
+        "манометр",
+        "промышленные манометры",
+        "манометры давления"
+      ],
+      "en": [
+        "pressure gauges",
+        "pressure gauge",
+        "industrial pressure gauges"
+      ],
+      "measures": [
+        {
+          "label": "Россия · импорт приборов для измерения давления",
+          "unit": "поставок",
+          "period": "апрель 2024 — март 2025",
+          "value": 6295,
+          "source": "Orion Markets · код 902620",
+          "url": "https://orionmarkets.io/ru/trade/ru/902620/",
+          "kind": "Торговая статистика",
+          "note": "В выборке 2 016 импортёров. Это канал для поиска покупателей. Одна поставка может включать много приборов. Для оценки спроса нужны штуки по моделям и данные о выпуске в России."
+        },
+        {
+          "label": "Мир · манометры",
+          "unit": "млн долл. США",
+          "period": 2025,
+          "value": 953.7,
+          "end": 2034,
+          "forecast": 1200.6,
+          "source": "IMARC Group",
+          "url": "https://www.imarcgroup.com/global-pressure-gauge-market",
+          "kind": "Оценка рынка",
+          "note": "Общая оценка включает разные технологии. Для прогноза продаж нужны закупки по типу прибора, диапазону давления и точности."
+        }
+      ],
+      "check": "Сравнить цены, поверку, рабочую среду и сроки поставки в одинаковой комплектации. Для сигнализирующих приборов отдельно сверить взрывозащиту.",
+      "offers": [
+        {
+          "name": "МИТТАУ",
+          "url": "https://www.mittau.ru/product/manometry/p-manometr-obshchego-naznacheniya/",
+          "product": "Манометр общего назначения",
+          "buyers": "Предприятия теплоснабжения",
+          "region": "Россия",
+          "business": "Производитель приборов",
+          "feature": "100 мм · класс 1,5",
+          "example": "Серия P",
+          "more": "https://www.mittau.ru/company/"
+        },
+        {
+          "name": "РОСМА",
+          "url": "https://rosma.spb.ru/manometers/standartnoe_ispolnenie/",
+          "product": "Манометр общего назначения",
+          "buyers": "Предприятия теплоснабжения",
+          "region": "Россия",
+          "business": "Производитель приборов",
+          "feature": "100 мм · класс 1,5",
+          "example": "ТМ-510",
+          "more": "https://rosma.spb.ru/about/"
+        },
+        {
+          "name": "МИТТАУ",
+          "url": "https://www.mittau.ru/product/manometry/psk-manometr-elektrokontaktnyy-v-iskrobezopasnom-ispolnenii/",
+          "product": "Манометр с электрическими контактами",
+          "buyers": "Промышленные заказчики",
+          "region": "Россия",
+          "business": "Производитель приборов",
+          "feature": "100 мм · класс 1,5",
+          "example": "PSK, искробезопасное исполнение",
+          "more": "https://www.mittau.ru/company/"
+        },
+        {
+          "name": "Манотомь",
+          "url": "https://manotom.ru/print/dm2010sg-dv2010sg-da2010sg/",
+          "product": "Манометр с электрическими контактами",
+          "buyers": "Промышленные заказчики",
+          "region": "Россия",
+          "business": "Производитель приборов",
+          "feature": "100 мм · класс 1,5",
+          "example": "ДМ2010Сг, сигнализирующий",
+          "more": "https://manotom.ru/about/news/2023/andrey-metalnikov-predstavil-produktsiyu-zavoda-manotom-pao-gazprom/"
+        },
+        {
+          "name": "Физтех",
+          "url": "https://www.fiztech.ru/catalog/manometry/678/",
+          "product": "Манометр общего назначения",
+          "buyers": "Организации ЖКХ",
+          "region": "Россия",
+          "business": "Производитель приборов",
+          "feature": "100 мм · класс 1,5",
+          "example": "МП3-Уф ЭКО для ЖКХ. Уточните пересечение по закупкам для отопления",
+          "more": "https://www.fiztech.ru/about/"
+        }
+      ]
+    },
+    {
+      "ru": [
+        "промышленные роботы",
+        "промышленная робототехника",
+        "роботизированная сварка",
+        "промышленный робот"
+      ],
+      "en": [
+        "industrial robots",
+        "industrial robotics",
+        "industrial robot",
+        "robotic welding"
+      ],
+      "measures": [
+        {
+          "label": "Россия · промышленная робототехника",
+          "unit": "млрд руб.",
+          "period": 2025,
+          "value": 7.86,
+          "end": 2030,
+          "forecast": 15.1,
+          "source": "Университет Иннополис через «Коммерсантъ»",
+          "url": "https://www.kommersant.ru/doc/8339152",
+          "kind": "Оценка рынка",
+          "note": "За год рынок вырос на 14%. Базовый прогноз предполагает сохранение условий. Для оценки заказов на сварку нужна доля сварочных комплексов и стоимость интеграции."
+        },
+        {
+          "label": "Мир · новые установки промышленных роботов",
+          "unit": "роботов",
+          "period": 2025,
+          "value": 600000,
+          "lower": true,
+          "source": "Международная федерация робототехники (IFR)",
+          "url": "https://ifr.org/ifr-press-releases/news/five-million-robots-now-operate-in-factories-globally",
+          "kind": "Установки",
+          "note": "Новые установки выросли на 11% за год. Действующий парк достиг 5 млн роботов. Парк важен для сервиса, новые установки — для поставок оборудования."
+        }
+      ],
+      "check": "Сопоставить время сварки одной детали, долю брака, стоимость оснастки и запуска. Конкуренция за внедрение ещё не означает конкуренцию за поставку самого робота.",
+      "offers": [
+        {
+          "name": "Роботех",
+          "url": "https://www.robotech.digital/projects/robotizatsiya-proizvodstva/robotizirovannaya-svarka-rolikoopor/",
+          "product": "Роботизированная сварка",
+          "buyers": "Промышленные предприятия",
+          "region": "Россия",
+          "business": "Внедрение комплекса",
+          "feature": "Сварка серийных деталей",
+          "example": "Проект сварки роликоопор",
+          "more": "https://robotech.digital/projects/"
+        },
+        {
+          "name": "TECHNORED",
+          "url": "https://technored.ru/keysy/kompaniya-technored-s-gordostyu-obyavlyaet-o-zavershenii-masshtabnogo-proekta-v-udmurtii/",
+          "product": "Роботизированная сварка",
+          "buyers": "Промышленные предприятия",
+          "region": "Россия",
+          "business": "Внедрение комплекса",
+          "feature": "Сварка серийных деталей",
+          "example": "5 роботов REDWELD для сварки кронштейнов в Удмуртии"
+        },
+        {
+          "name": "Райз Автоматизация",
+          "url": "https://rise-automation.ru/proekti/robotizirovannaya-svarka-paz",
+          "product": "Роботизированная сварка",
+          "buyers": "Промышленные предприятия",
+          "region": "Россия",
+          "business": "Внедрение комплекса",
+          "feature": "Сварка серийных деталей",
+          "example": "6 сварочных ячеек на роботах KUKA для Павловского автобусного завода"
+        }
+      ]
+    },
+    {
+      "ru": [
+        "эвакуация",
+        "эвакуация автомобилей",
+        "эвакуация авто",
+        "заказ эвакуатора",
+        "услуги эвакуатора"
+      ],
+      "en": [
+        "towing services",
+        "car towing",
+        "vehicle towing",
+        "towing service",
+        "car towing services"
+      ],
+      "measures": [
+        {
+          "label": "Россия · спрос на эвакуаторы на «Авито Услугах»",
+          "unit": "%",
+          "period": "весна 2026 к весне 2025",
+          "value": 22,
+          "source": "«Авито Услуги» через Logistics.ru",
+          "url": "https://logistics.ru/avtomobili-i-zapchasti-upravlenie-operaciyami-transportirovka/avtomobil-kak-gruz-vesenniy-sezon",
+          "kind": "Рост спроса",
+          "note": "Интерес к услуге вырос. Для проверки выручки нужны доля оплаченных заявок, средний чек и комиссия по городам."
+        },
+        {
+          "label": "Россия · запросы эвакуатора на «Авито Услугах»",
+          "unit": "%",
+          "period": "октябрь к сентябрю 2026",
+          "value": 5,
+          "source": "«Авито Услуги» через «МК»",
+          "url": "https://www.mk.ru/social/2026/11/19/v-rossii-v-oktyabre-vyros-spros-na-evakuatory.html",
+          "kind": "Рост запросов",
+          "note": "Месячное изменение нельзя складывать с весенним ростом за год. Оба показателя отражают активность одной площадки."
+        },
+        {
+          "label": "Мир · услуги эвакуации",
+          "unit": "млрд долл. США",
+          "period": 2025,
+          "value": 8.55,
+          "end": 2032,
+          "forecast": 12.25,
+          "source": "PW Consulting",
+          "url": "https://pmarketresearch.com/auto/towing-services-market/",
+          "kind": "Оценка рынка",
+          "note": "Оценка охватывает все услуги буксировки. Выручку площадки следует оценивать по комиссии с выполненных заказов."
+        }
+      ],
+      "check": "Проверить цену и время подачи по одинаковым маршрутам. Отдельно запросить договоры со страховыми компаниями. Совпадение в частных заказах не доказывает конкуренцию за корпоративных клиентов.",
+      "offers": [
+        {
+          "name": "CarTaxi",
+          "url": "https://cartaxi.io/",
+          "product": "Вызов эвакуатора",
+          "buyers": "Владельцы автомобилей",
+          "region": "Москва",
+          "business": "Распределение заявок",
+          "feature": "Заказ онлайн",
+          "example": "Сервис распределяет заказы водителям",
+          "more": "https://cartaxi.io/app/"
+        },
+        {
+          "name": "Товак",
+          "url": "https://www.tovak.ru/orders/",
+          "product": "Вызов эвакуатора",
+          "buyers": "Владельцы автомобилей",
+          "region": "Москва",
+          "business": "Выбор водителя клиентом",
+          "feature": "Заказ онлайн",
+          "example": "Водители предлагают цену и договариваются с клиентом напрямую",
+          "more": "https://www.tovak.ru/sotrudnichestvo/"
+        }
+      ]
+    }
+  ]
+}

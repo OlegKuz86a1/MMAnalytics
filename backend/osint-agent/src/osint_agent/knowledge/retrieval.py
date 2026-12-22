@@ -38,6 +38,7 @@ class RetrievalItem:
     origin: str  # exact | text | vector
     source: str | None = None  # openalex | yandex | registry | file | ...
     read_level: str | None = None  # abstract_only | full_text | html_or_text | snippet_only
+    heading: str | None = None  # заголовок чанка: раздел или claim:<тип тезиса>
 
 
 @dataclass
@@ -79,6 +80,11 @@ class EvidenceRetriever:
         since=None,
         embedding_model: str | None = None,
         embedding_revision: str | None = None,
+        deal_id: str | None = None,
+        until=None,
+        allowed_deals: list[str] | None = None,
+        allowed_stages: list[str] | None = None,
+        document_ids: list[str] | None = None,
         limit: int | None = None,
     ) -> RetrievalResult:
         limitations: list[str] = []
@@ -89,6 +95,11 @@ class EvidenceRetriever:
             "since": str(since) if since else None,
             "embedding_model": embedding_model,
             "embedding_revision": embedding_revision,
+            "deal_id": deal_id,
+            "until": str(until) if until else None,
+            "allowed_deals": allowed_deals,
+            "allowed_stages": allowed_stages,
+            "document_ids": document_ids,
         }
 
         # 1) exact facts via SQL (for numeric/company questions — R07)
@@ -100,6 +111,11 @@ class EvidenceRetriever:
                 entity_id=entity_id,
                 source_types=source_types,
                 since=since,
+                deal_id=deal_id,
+                until=until,
+                allowed_deals=allowed_deals,
+                allowed_stages=allowed_stages,
+                document_ids=document_ids,
             )
 
         # 2) keyword candidates — filters applied in SQL before LIMIT
@@ -113,6 +129,11 @@ class EvidenceRetriever:
                 entity_id=entity_id,
                 embedding_model=embedding_model,
                 embedding_revision=embedding_revision,
+                deal_id=deal_id,
+                until=until,
+                allowed_deals=allowed_deals,
+                allowed_stages=allowed_stages,
+                document_ids=document_ids,
                 limit=CANDIDATES_PER_SOURCE,
             )
 
@@ -131,6 +152,11 @@ class EvidenceRetriever:
                         entity_id=entity_id,
                         embedding_model=embedding_model,
                         embedding_revision=embedding_revision,
+                        deal_id=deal_id,
+                        until=until,
+                        allowed_deals=allowed_deals,
+                        allowed_stages=allowed_stages,
+                        document_ids=document_ids,
                         limit=CANDIDATES_PER_SOURCE,
                     )
                 except httpx.HTTPError:
@@ -184,6 +210,11 @@ class EvidenceRetriever:
         entity_id: str | None,
         source_types: list[str] | None = None,
         since=None,
+        deal_id: str | None = None,
+        until=None,
+        allowed_deals: list[str] | None = None,
+        allowed_stages: list[str] | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[RetrievalItem]:
         rows = self.repo.search_text(
             question,
@@ -192,6 +223,11 @@ class EvidenceRetriever:
             entity_id=entity_id,
             source_types=source_types,
             since=since,
+            deal_id=deal_id,
+            until=until,
+            allowed_deals=allowed_deals,
+            allowed_stages=allowed_stages,
+            document_ids=document_ids,
         )
         out: list[RetrievalItem] = []
         for r in rows:
@@ -209,6 +245,11 @@ class EvidenceRetriever:
         entity_id: str | None = None,
         embedding_model: str | None = None,
         embedding_revision: str | None = None,
+        deal_id: str | None = None,
+        until=None,
+        allowed_deals: list[str] | None = None,
+        allowed_stages: list[str] | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[RetrievalItem]:
         rows = self.repo.search_chunks_text(
             question,
@@ -219,6 +260,11 @@ class EvidenceRetriever:
             entity_id=entity_id,
             embedding_model=embedding_model,
             embedding_revision=embedding_revision,
+            deal_id=deal_id,
+            until=until,
+            allowed_deals=allowed_deals,
+            allowed_stages=allowed_stages,
+            document_ids=document_ids,
         )
         return [self._row_to_item(r, origin="text", score=0.5) for r in rows]
 
@@ -233,6 +279,11 @@ class EvidenceRetriever:
         entity_id: str | None = None,
         embedding_model: str | None = None,
         embedding_revision: str | None = None,
+        deal_id: str | None = None,
+        until=None,
+        allowed_deals: list[str] | None = None,
+        allowed_stages: list[str] | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[RetrievalItem]:
         if self.embed_fn is None:
             return []
@@ -249,6 +300,11 @@ class EvidenceRetriever:
             entity_id=entity_id,
             embedding_model=embedding_model,
             embedding_revision=embedding_revision,
+            deal_id=deal_id,
+            until=until,
+            allowed_deals=allowed_deals,
+            allowed_stages=allowed_stages,
+            document_ids=document_ids,
         )
         out: list[RetrievalItem] = []
         for r in rows:
@@ -293,6 +349,7 @@ class EvidenceRetriever:
             origin=origin,
             source=source,
             read_level=read_level,
+            heading=r.get("heading"),
         )
 
     def _rrf_merge(self, *lists: list[RetrievalItem]) -> list[RetrievalItem]:
@@ -339,3 +396,25 @@ class EvidenceRetriever:
             counts[doc] = counts.get(doc, 0) + 1
             out.append(it)
         return out
+
+
+def open_fragment(
+    repo: "KnowledgePgRepository",
+    chunk_id: str,
+    *,
+    allowed_workspaces: list[str] | None = None,
+    allowed_deals: list[str] | None = None,
+    allowed_stages: list[str] | None = None,
+) -> dict | None:
+    """Повторная проверка прав при открытии фрагмента (K4, задание B2/B3).
+
+    Выдача уже фильтруется в SQL до LIMIT; здесь право проверяется ещё
+    раз на прямом обращении по ID: чужой ID, отозванный документ, пустые
+    права и материалы сделки без явного разрешения сделки/этапа.
+    """
+    return repo.get_chunk_with_access(
+        chunk_id,
+        allowed_workspaces=allowed_workspaces,
+        allowed_deals=allowed_deals,
+        allowed_stages=allowed_stages,
+    )

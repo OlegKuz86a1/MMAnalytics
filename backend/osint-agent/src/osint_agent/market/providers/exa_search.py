@@ -133,6 +133,8 @@ class ExaSearchProvider(BaseProvider):
             "contents": {"highlights": True},
             "numResults": num_results,
         }
+        if (filters or {}).get("research_text") is True:
+            body["contents"]["text"] = {"maxCharacters": 14000}
         headers = {"x-api-key": self.api_key, "Content-Type": "application/json"}
 
         try:
@@ -218,6 +220,9 @@ class ExaSearchProvider(BaseProvider):
             _normalize_item(raw, i, q) for i, raw in enumerate(results[:num_results]) if isinstance(raw, dict)
         ]
 
+        if (filters or {}).get("research_text") is True:
+            for item, raw in zip(items, (r for r in results[:num_results] if isinstance(r, dict))):
+                item["document_text"] = str(raw.get("text") or "")[:14000]
         meta_parts = []
         for key in ("requestId", "searchTime", "costDollars"):
             value = payload.get(key)

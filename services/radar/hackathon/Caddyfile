@@ -1,0 +1,4 @@
+{$RADAR_HOST} {
+    encode gzip zstd
+    reverse_proxy radar:8000
+}

@@ -1,0 +1,13 @@
+[Unit]
+Description=MMA 2.0 public EIS catalogue
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/apps/mma-harness
+EnvironmentFile=%h/apps/mma-harness/mma2/workspace.env
+Environment=PYTHONPATH=%h/apps/mma-harness/mma2/src
+ExecStart=%h/apps/mma-harness/.venv/bin/python -m osint_agent.pitchdeck.eis_history
+TimeoutStartSec=60min
+UMask=0077
+Nice=10
+NoNewPrivileges=yes

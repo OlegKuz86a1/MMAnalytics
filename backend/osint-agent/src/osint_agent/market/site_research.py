@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
+from osint_agent.editorial import for_reader
 from osint_agent.knowledge.discovery.fetch import fetch_document
 
 log = logging.getLogger(__name__)
@@ -1031,7 +1032,7 @@ async def infer_company_directions(
         "Если направлений несколько — перечисли все. Не выбирай «главное» по порядку меню."
     )
     result = await llm.complete(
-        prompt,
+        for_reader(prompt),
         {
             "company": {
                 "name": company.get("name") or company.get("full_name"),

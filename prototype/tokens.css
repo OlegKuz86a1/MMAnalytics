@@ -1,0 +1,37 @@
+/* Hallmark · theme: custom (by request) · shape: app screen · genre: modern-minimal · material: words · nav: collapsible deal sidebar · signature: slide-to-claim trace · surface: absolute */
+/* Hallmark · pre-emit critique: P5 H5 E4 S5 R4 V4 · weakest: R, distinguish UI labels from untrusted source data. */
+:root{
+  --space-u3:3px; --space-u5:5px; --space-u6:6px; --space-u7:7px; --space-u9:9px; --space-u10:10px; --space-u11:11px; --space-u13:13px; --space-u14:14px; --space-u18:18px; --space-u20:20px; --space-u21:21px; --space-u22:22px; --space-u26:26px; --space-u28:28px; --space-u32:32px; --space-u36:36px; --space-u38:38px; --space-u44:44px; --space-u48:48px; --space-u68:68px; --space-u76:76px; --space-u80:80px;
+  --space-u15:15px; --space-u17:17px; --space-u19:19px; --space-u23:23px; --space-u25:25px; --space-u30:30px; --space-u34:34px; --space-u39:39px;
+  --space-3xs:2px; --space-2xs:4px; --space-xs:8px; --space-sm:12px; --space-md:16px; --space-lg:24px; --space-xl:40px; --space-2xl:64px; --space-3xl:96px;
+  --text-xs:.75rem; --text-sm:.875rem; --text-md:1rem; --text-lg:1.125rem; --text-xl:1.25rem; --text-2xl:1.5rem; --text-3xl:1.875rem; --text-display:2.25rem;
+  --ease-out:cubic-bezier(.22,1,.36,1); --dur-micro:120ms; --dur-short:220ms;
+  --font-main:"Manrope"; --font-body:var(--font-main), system-ui, sans-serif; --font-display:var(--font-body);
+  --container:974px; --gutter:clamp(34px,5.25%,96px); --gap:16px; --side:254px;
+  --r-xs:4px; --r-sm:6px; --r:8px; --r-lg:10px; --round:100px;
+  --snow:#fdfdfd; --ash:#f7f7f8; --smoke:#eeeef0; --cloud:#e2e2e4; --slate:#5e6066; --coal:#161619;
+  --print-paper:var(--snow); --print-ink:var(--coal); --print-edge:#bbb;
+  --flag-bg:#27272c; --flag-ink:var(--snow); --flag-link:#ececef;
+  --night:#181818; --d1:#1f1f1f; --d2:#272727; --d3:#313131;
+  --color-paper:var(--snow); --color-paper-2:var(--ash); --color-paper-3:var(--smoke);
+  --color-ink:var(--coal); --ink-2:#38383d; --color-muted:var(--slate); --hint:#67696f;
+  --color-rule:var(--cloud); --edge:#d3d3d7; --field-edge:#909094;
+  --color-accent:#101011; --strong:#29292c; --on:var(--snow); --color-accent-ink:var(--on);
+  --color-focus:#343439; --tint:#e7e7ea; --shaded:#f3f3f5; --wave:#51535b;
+  --shade:#11111544; --shadow:#11111509; --shadow2:#11111506; --shadow3:#1111151c;
+  --warning:var(--color-ink); --warn-bg:var(--color-paper); --body-weight:500;
+  --risk-ink:#874637; --risk-paper:#faf1ed; --attention-ink:#805622; --attention-paper:#faf6ec;
+  color-scheme:light; accent-color:var(--color-accent)
+}
+:root[data-mode="dark"]{
+  --color-paper:var(--night); --color-paper-2:var(--d1); --color-paper-3:var(--d2);
+  --color-ink:#f2f2f3; --ink-2:#dddde0; --color-muted:#b6b6bd; --hint:#ababaf; --body-weight:450;
+  --color-rule:#38383b; --edge:#49494c; --field-edge:#76767b;
+  --color-accent:#f0f0f1; --strong:#dcdce1; --on:#181818; --color-accent-ink:var(--on);
+  --color-focus:#e7e7eb; --tint:#343438; --shaded:var(--d2); --wave:#c0c1c6;
+  --shade:#08080abf; --shadow:#09090a3b; --shadow2:#08080940; --shadow3:#08080880;
+  --risk-ink:#e7ad9e; --risk-paper:#342621; --attention-ink:#e8c591; --attention-paper:#302a22;
+  --warning:var(--color-ink); --warn-bg:var(--color-paper); color-scheme:dark
+}
+@font-face{font-family:"Manrope";src:url("@cyrillic@") format("woff2");font-weight:200 800;font-display:swap;unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Manrope";src:url("@latin@") format("woff2");font-weight:200 800;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}

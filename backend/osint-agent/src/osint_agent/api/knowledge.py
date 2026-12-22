@@ -180,6 +180,9 @@ async def search(body: SearchIn, principal: Principal = Depends(current_principa
     if body.mode in ("vector", "hybrid"):
         embed_fn = _embed
 
+    # Права сделок и этапов применяются в SQL до LIMIT: доступ к фонду сам по
+    # себе не открывает материалы сделок; полный доступ — только служебной роли.
+    _spaces, allowed_deals, allowed_stages = principal.rights()
     ret = EvidenceRetriever(get_repo(), embed_fn=embed_fn)
     res = ret.retrieve(
         body.question,
@@ -190,6 +193,8 @@ async def search(body: SearchIn, principal: Principal = Depends(current_principa
         since=body.since,
         embedding_model=body.embedding_model,
         embedding_revision=body.embedding_revision,
+        allowed_deals=allowed_deals,
+        allowed_stages=allowed_stages,
         limit=body.limit,
     )
     return {
@@ -226,14 +231,26 @@ async def get_evidence(
     evidence_id: str,
     principal: Principal = Depends(current_principal),
 ) -> dict[str, Any]:
-    """Fetch by id + allowed workspaces. Foreign id → 404 (no existence leak)."""
-    if principal.is_service or principal.allowed_workspaces is None:
-        allowed = None
-    else:
-        allowed = sorted(principal.allowed_workspaces)
-    row = get_repo().get_evidence_by_id(evidence_id, allowed_workspaces=allowed)
+    """Fetch by id + allowed workspaces. Foreign id → 404 (no existence leak).
+
+    Тезис с документом отдаётся только вместе со своим документом: фонд
+    документа должен совпадать с фондом тезиса, документ должен быть
+    доступен по текущим правам — не отозван, сделка и этап разрешены
+    (замечания Astra к B2). Полный доступ — только служебной роли."""
+    allowed_workspaces, allowed_deals, allowed_stages = principal.rights()
+    row = get_repo().get_evidence_by_id(evidence_id, allowed_workspaces=allowed_workspaces)
     if not row:
         raise HTTPException(404, detail="evidence not found")
+    document_id = row.get("document_id")
+    if document_id:
+        document = get_repo().get_document_by_id(
+            document_id,
+            allowed_workspaces=allowed_workspaces,
+            allowed_deals=allowed_deals,
+            allowed_stages=allowed_stages,
+        )
+        if document is None or (document.get("workspace_id") or "") != (row.get("workspace_id") or ""):
+            raise HTTPException(404, detail="evidence not found")
     return dict(row)
 
 

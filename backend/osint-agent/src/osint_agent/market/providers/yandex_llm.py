@@ -17,6 +17,8 @@ from typing import Any
 
 import httpx
 
+from osint_agent.editorial import for_reader
+
 DEFAULT_ENDPOINT = "https://llm.api.cloud.yandex.net/v1/chat/completions"
 DEFAULT_MODEL_TEMPLATE = "gpt://{folder}/qwen3.6-35b-a3b"
 DEFAULT_TIMEOUT_S = 90.0
@@ -178,7 +180,7 @@ class YandexStudioLLM:
         )
 
 
-INTERPRETATION_SYSTEM = """Ты аналитик due diligence. Не выдумывай рыночную статистику.
+INTERPRETATION_SYSTEM = for_reader("""Ты аналитик due diligence. Не выдумывай рыночную статистику.
 На входе — проверенные факты о компании и данные реестров.
 Верни ТОЛЬКО JSON со схемой:
 {"interpretation": [
@@ -195,7 +197,7 @@ INTERPRETATION_SYSTEM = """Ты аналитик due diligence. Не выдум�
 "questions": ["вопрос для проверки"]}
 claim_type ∈ interpretation | fact | forecast | team_claim | calculation.
 Без подтверждающих доказательств — verification_status=needs_review, limitations обязательно.
-"""
+""")
 
 
 def parse_interpretation(text: str) -> dict[str, Any] | None:

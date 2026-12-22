@@ -20,6 +20,21 @@ async def test_readiness_is_short_health_probe_not_generation():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('advertised', ['nanbeige', 'different-model'])
+async def test_llama_swap_readiness_requires_configured_model(advertised):
+    def handle(request):
+        if request.url.path == '/health':
+            return httpx.Response(200, text='OK')
+        assert request.url.path == '/v1/models'
+        return httpx.Response(200, json={'data': [{'id': advertised}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        settings = LocalLLMSettings(base_url='http://model:8090/v1', model='nanbeige')
+        result = await LocalLLM(settings, client=client).readiness()
+        assert result.ok == (advertised == 'nanbeige')
+
+
+@pytest.mark.asyncio
 async def test_unavailable_model_stops_before_search_and_save(monkeypatch):
     from osint_agent.market.universal_analysis import run_company_market_check
     closed = []

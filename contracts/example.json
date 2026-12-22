@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0", "workspace_id": "fund-test", "company_id": "company-demo",
+  "deal_id": "deal-A", "stage": "review", "run_id": "run-demo",
+  "version_id": "version-01", "as_of": "2026-10-01", "classification": "confidential",
+  "status": "partial", "scope": {"product": "Учебный датчик", "buyer": "Заводы", "region": "RU"},
+  "sources": [
+    {"id":"s1", "snapshot_id":"snap-1", "kind":"deck", "published_at":"2026-03-10", "locator":"слайд 5", "quote":"Заявленный ресурс 1 000 часов."},
+    {"id":"s2", "snapshot_id":"snap-2", "kind":"test", "published_at":"2026-09-11", "locator":"страница 3, строка 7", "quote":"Испытания завершены через 120 часов без отказа."}
+  ],
+  "claims": [
+    {"id":"c1","section":"technology","type":"team_claim","review":"unreviewed","text":"Команда заявляет ресурс 1 000 часов.","source_ids":["s1"]},
+    {"id":"c2","section":"technology","type":"fact","review":"unreviewed","text":"Протокол описывает 120 часов наблюдения без отказа.","source_ids":["s2"]},
+    {"id":"c3","section":"technology","type":"interpretation","review":"needs_review","text":"По этому протоколу ресурс в 1 000 часов не установлен.","source_ids":["s1","s2"]}
+  ],
+  "gaps":[{"section":"technology","reason":"missing_long_test","next_action":"Запросить протокол длительных испытаний."}]
+}

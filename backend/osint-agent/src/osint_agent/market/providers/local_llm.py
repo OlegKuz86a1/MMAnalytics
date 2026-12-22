@@ -46,7 +46,7 @@ class LocalLLMSettings:
 
 
 class LocalLLM:
-    """OpenAI-compatible chat/completions client for llama-server."""
+    """OpenAI-compatible chat/completions client for local model servers."""
 
     name = "local_llm"
 
@@ -74,15 +74,27 @@ class LocalLLM:
             response = await self._client.get(url, headers=s.headers, timeout=5.0)
             if response.status_code >= 400:
                 return LLMResult(text='', ok=False, error_code='unavailable', model=s.model)
-            data = response.json()
-            if not isinstance(data, dict) or data.get('status') != 'ok':
+            if response.text.strip() == 'OK':
+                # llama-swap reports proxy health as plain text. Check that the
+                # configured model is also advertised before starting research.
+                models = await self._client.get(f'{s.base_url}/models', headers=s.headers, timeout=5.0)
+                data = models.json() if models.is_success else None
+                ready = isinstance(data, dict) and any(
+                    isinstance(item, dict) and item.get('id') == s.model
+                    for item in (data.get('data') or [])
+                )
+            else:
+                data = response.json()
+                ready = isinstance(data, dict) and data.get('status') == 'ok'
+            if not ready:
                 return LLMResult(text='', ok=False, error_code='unavailable', model=s.model)
             return LLMResult(text='', ok=True, model=s.model)
         except (httpx.RequestError, ValueError):
             return LLMResult(text='', ok=False, error_code='unavailable', model=s.model)
 
     async def complete(
-        self, system: str, payload: dict[str, Any], *, json_schema: dict | None = None
+        self, system: str, payload: dict[str, Any], *, json_schema: dict | None = None,
+        retry_context: bool = True,
     ) -> LLMResult:
         s = self.settings
         body: dict[str, Any] = {
@@ -121,7 +133,7 @@ class LocalLLM:
             try:
                 err = (r.json() or {}).get("error") or {}
                 message = str(err.get("message") or "")[:300]
-                if err.get("type") == "exceed_context_size_error":
+                if retry_context and err.get("type") == "exceed_context_size_error":
                     n_prompt = int(err.get("n_prompt_tokens") or 0)
                     n_ctx = int(err.get("n_ctx") or 0)
                     # Один повтор: prompt помещается, но max_tokens не оставлял места под ответ.

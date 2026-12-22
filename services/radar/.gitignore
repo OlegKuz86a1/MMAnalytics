@@ -1,0 +1,71 @@
+# Белый список: по умолчанию не попадает ничего.
+# В публичную сборку входят только явно перечисленные файлы.
+/*
+!/.gitignore
+!/.env.example
+!/README.md
+!/DOCUMENTATION.md
+!/docker-compose.yml
+!/docker-compose.lan.yml
+!/.dockerignore
+!/techtrendsearcher.pdf
+
+# Публикация статического интерфейса на GitHub Pages
+!/.github/
+/.github/*
+!/.github/workflows/
+
+# Конвейер радара
+!/hackathon/
+/hackathon/*
+!/hackathon/radar/
+!/hackathon/.gitignore
+# Публичная документация перечислена явно; рабочие материалы не включаются.
+!/hackathon/architecture-2026-09-29.md
+!/hackathon/deploy-mvp-2026-09-29.md
+!/hackathon/submission-methodology-2026-09-28.md
+!/hackathon/runbook-demo-2026-09-28.md
+!/hackathon/screencast-script-2026-09-29.md
+!/hackathon/requirements.txt
+# Развёртывание публичного MVP: образ, compose, HTTPS-прокси, сборщик посылки состояния
+!/hackathon/Dockerfile
+!/hackathon/docker-compose.yml
+!/hackathon/Caddyfile
+!/hackathon/Caddyfile.lan
+!/hackathon/deploy/
+# Посылка состояния собирается локально и содержит учёт расходов: не в репозиторий
+/hackathon/deploy/*.tar.gz
+# Настоящая выборка одного прогона: инструменты и тесты работают без сети и без оплаты
+!/hackathon/samples/
+# Интерфейс
+!/tech-trend-searcher/
+/tech-trend-searcher/*
+!/tech-trend-searcher/src/
+!/tech-trend-searcher/index.html
+!/tech-trend-searcher/package.json
+!/tech-trend-searcher/package-lock.json
+!/tech-trend-searcher/tsconfig.json
+!/tech-trend-searcher/vite.config.ts
+!/tech-trend-searcher/README.md
+
+
+# Внутри разрешённых каталогов — всё равно без секретов и мусора
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+node_modules/
+dist/
+.DS_Store
+.git-standalone-backup/
+# Рабочие данные прогонов; пример для демонстрации лежит в hackathon/samples/
+radar-runs/
+# Учёт расходов: локальное состояние, не артефакт
+ledger.json
+ledger.lock

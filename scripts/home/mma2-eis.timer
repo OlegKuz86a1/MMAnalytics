@@ -1,0 +1,10 @@
+[Unit]
+Description=Update MMA public contracts and backfill historical records
+
+[Timer]
+OnCalendar=*-*-* *:20:00 Europe/Moscow
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

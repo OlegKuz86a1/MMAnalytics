@@ -1,0 +1,123 @@
+[
+  {
+    "case": "общий сайт, выбор v1+двойник: Кого сравнивали?",
+    "text": "Одинаковые названия продукта относятся к разным компаниям или доменам. Сравнение остановлено: карточки разных компаний не сопоставляются; выберите документы одной компании.",
+    "sources": 0,
+    "support": "insufficient_confirmations",
+    "sufficiency": "insufficient_confirmations",
+    "limitations": [
+      "document_selection:2",
+      "company_domain_mismatch"
+    ]
+  },
+  {
+    "case": "общий сайт, выбор v1+двойник: Как изменились оценки рынка?",
+    "text": "Одинаковые названия продукта относятся к разным компаниям или доменам. Сравнение остановлено: карточки разных компаний не сопоставляются; выберите документы одной компании.",
+    "sources": 0,
+    "support": "insufficient_confirmations",
+    "sufficiency": "insufficient_confirmations",
+    "limitations": [
+      "document_selection:2",
+      "company_domain_mismatch"
+    ]
+  },
+  {
+    "case": "общий сайт, выбор v1+двойник: Чего не хватает для вывода?",
+    "text": "Одинаковые названия продукта относятся к разным компаниям или доменам. Сравнение остановлено: карточки разных компаний не сопоставляются; выберите документы одной компании.",
+    "sources": 0,
+    "support": "insufficient_confirmations",
+    "sufficiency": "insufficient_confirmations",
+    "limitations": [
+      "document_selection:2",
+      "company_domain_mismatch"
+    ]
+  },
+  {
+    "case": "общий сайт, без выбора: Кого сравнивали?",
+    "text": "Одинаковые названия продукта относятся к разным компаниям. Укажите компанию: «Другая учебная компания», «Учебная компания». Карточки разных компаний не смешиваются; выберите документы нужной компании.",
+    "sources": 0,
+    "support": "needs_clarification",
+    "sufficiency": "insufficient_confirmations",
+    "limitations": [
+      "which_company"
+    ]
+  },
+  {
+    "case": "общий сайт, без выбора: Как изменились оценки рынка?",
+    "text": "Одинаковые названия продукта относятся к разным компаниям. Укажите компанию: «Другая учебная компания», «Учебная компания». Карточки разных компаний не смешиваются; выберите документы нужной компании.",
+    "sources": 0,
+    "support": "needs_clarification",
+    "sufficiency": "insufficient_confirmations",
+    "limitations": [
+      "which_company"
+    ]
+  },
+  {
+    "case": "общий сайт, без выбора: Чего не хватает для вывода?",
+    "text": "Одинаковые названия продукта относятся к разным компаниям. Укажите компанию: «Другая учебная компания», «Учебная компания». Карточки разных компаний не смешиваются; выберите документы нужной компании.",
+    "sources": 0,
+    "support": "needs_clarification",
+    "sufficiency": "insufficient_confirmations",
+    "limitations": [
+      "which_company"
+    ]
+  },
+  {
+    "case": "один срез 31.03 у двух версий: Как изменились оценки рынка?",
+    "text": "Для вывода о динамике нужен второй период — версия с другой датой среза (2026-03-31). На дату 2026-03-31 противоречащие оценки; произвольно одну из них выбрать нельзя, дата исключена из сопоставления.",
+    "sources": 0,
+    "support": "insufficient_confirmations",
+    "sufficiency": "insufficient_confirmations",
+    "limitations": [
+      "document_selection:2",
+      "research_versions:2",
+      "estimates_are_author_estimates",
+      "second_period_required",
+      "conflicting_estimates_same_date:1"
+    ]
+  },
+  {
+    "case": "три версии, две за 31.03 (конфликт): Как изменились оценки рынка?",
+    "text": "Для вывода о динамике нужен второй период — версия с другой датой среза (2026-03-31, 2026-09-30). На дату 2026-03-31 противоречащие оценки; произвольно одну из них выбрать нельзя, дата исключена из сопоставления.",
+    "sources": 0,
+    "support": "insufficient_confirmations",
+    "sufficiency": "insufficient_confirmations",
+    "limitations": [
+      "document_selection:3",
+      "research_versions:3",
+      "estimates_are_author_estimates",
+      "second_period_required",
+      "conflicting_estimates_same_date:1"
+    ]
+  },
+  {
+    "case": "дата 0000-02: Кого сравнивали?",
+    "text": "Некорректная дата среза. Укажите полный календарный день в формате ГГГГ-ММ-ДД (или месяц ГГГГ-ММ).",
+    "sources": 0,
+    "support": "insufficient_confirmations",
+    "sufficiency": "insufficient_confirmations",
+    "limitations": [
+      "invalid_date"
+    ]
+  },
+  {
+    "case": "дата 2023-02-29: Кого сравнивали?",
+    "text": "Некорректная дата среза. Укажите полный календарный день в формате ГГГГ-ММ-ДД (или месяц ГГГГ-ММ).",
+    "sources": 0,
+    "support": "insufficient_confirmations",
+    "sufficiency": "insufficient_confirmations",
+    "limitations": [
+      "invalid_date"
+    ]
+  },
+  {
+    "case": "дата 2024-02 (високосный): Кого сравнивали?",
+    "text": "На указанную дату в этом фонде нет принятых версий исследований.",
+    "sources": 0,
+    "support": "insufficient_confirmations",
+    "sufficiency": "insufficient_confirmations",
+    "limitations": [
+      "no_version_at_cutoff"
+    ]
+  }
+]

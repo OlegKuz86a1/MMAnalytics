@@ -1,0 +1,15 @@
+[Unit]
+Description=MMA 2.0 home workspace via SSH
+After=mma-public-db.service mma-cache.service mma-search-proxy.service
+Wants=mma-public-db.service mma-cache.service mma-search-proxy.service
+
+[Service]
+WorkingDirectory=%h/apps/mma-harness
+EnvironmentFile=%h/apps/mma-harness/runtime.env
+EnvironmentFile=%h/apps/mma-harness/mma2/workspace.env
+ExecStart=%h/apps/mma-harness/.venv/bin/python -m uvicorn web:app --no-proxy-headers --host 127.0.0.1 --port 15176
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+[Install]
+WantedBy=default.target

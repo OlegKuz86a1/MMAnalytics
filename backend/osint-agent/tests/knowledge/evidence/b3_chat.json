@@ -1,0 +1,29 @@
+{
+  "synthetic": true,
+  "scenario_confirm": {
+    "conversation_id": "conv-api",
+    "turn_id": "t1797611988602",
+    "question": "Ресурс датчика подтверждён?",
+    "text": "Подтверждено протоколом: страница 3, строка 7: Испытания завершены через 120 часов без отказа. Заявление команды о ресурсе 1 000 часов подтверждением не является.",
+    "support": "confirmed_by_source",
+    "sufficiency": "supported",
+    "sources": [
+      {
+        "chunk_id": null,
+        "document_id": "1e8c89bf-4145-4389-9f84-31d7a6d92cd5",
+        "title": "История исследования 7707083893, версия 1",
+        "locator": "version:1;claim:c-fact",
+        "excerpt": "Протокол фиксирует 120 часов наблюдения без отказа. [страница 3, строка 7: Испытания завершены через 120 часов без отказа.]",
+        "verification_status": "confirmed",
+        "origin": "claims"
+      }
+    ],
+    "limitations": [
+      "embedding_service_unavailable",
+      "few_candidates:3",
+      "fragment_access_revoked",
+      "team_claim_unconfirmed"
+    ],
+    "clarification": null
+  }
+}

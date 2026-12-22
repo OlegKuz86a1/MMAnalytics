@@ -1,3 +1,5 @@
+import '../../prototype/tokens.css';
+import './research.css';
 import './style.css';
 import { dismissNotification } from './notifications.js';
 import { state } from './state.js';

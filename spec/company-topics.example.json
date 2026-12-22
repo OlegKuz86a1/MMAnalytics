@@ -1,0 +1,112 @@
+{
+  "study-primo": {
+    "company": "Primo RPA",
+    "domain": "primorpa.ru",
+    "industry": "Программная роботизация",
+    "ru": "платформы RPA",
+    "en": "robotic process automation",
+    "brand": "RPA",
+    "web": "split",
+    "queries": 12,
+    "publications": 8
+  },
+  "study-dupont": {
+    "company": "DuPont FilmTec",
+    "domain": "dupont.com",
+    "industry": "Химия и водоочистка",
+    "ru": "мембраны обратного осмоса",
+    "en": "reverse osmosis membranes",
+    "brand": "FilmTec",
+    "web": "split",
+    "queries": 12,
+    "publications": 8
+  },
+  "study-garmin": {
+    "company": "Garmin",
+    "domain": "garmin.com",
+    "industry": "Спортивная электроника",
+    "ru": "GPS часы для бега",
+    "en": "GPS running watches",
+    "brand": "Forerunner",
+    "web": "split",
+    "queries": 12,
+    "publications": 8
+  },
+  "study-netafim": {
+    "company": "Netafim",
+    "domain": "netafim.com",
+    "industry": "Мелиорация",
+    "ru": "капельное орошение",
+    "en": "drip irrigation systems",
+    "brand": "drip irrigation",
+    "web": "split",
+    "queries": 12,
+    "publications": 8
+  },
+  "study-dji": {
+    "company": "DJI Agriculture",
+    "domain": "dji.com",
+    "industry": "Беспилотная авиация",
+    "ru": "сельскохозяйственные дроны",
+    "en": "agricultural drones",
+    "brand": "Agras",
+    "web": "split",
+    "queries": 12,
+    "publications": 8
+  },
+  "study-solaredge": {
+    "company": "SolarEdge",
+    "domain": "solaredge.com",
+    "industry": "Солнечная энергетика",
+    "ru": "солнечные инверторы",
+    "en": "solar inverters",
+    "brand": "solar inverter",
+    "web": "split",
+    "queries": 12,
+    "publications": 8
+  },
+  "study-ouster": {
+    "company": "Ouster",
+    "domain": "ouster.com",
+    "industry": "Фотоника",
+    "ru": "лидары",
+    "en": "LiDAR sensors",
+    "brand": "lidar",
+    "web": "split",
+    "queries": 12,
+    "publications": 8
+  },
+  "study-ur": {
+    "company": "Universal Robots",
+    "domain": "universal-robots.com",
+    "industry": "Промышленная робототехника",
+    "ru": "коллаборативные роботы",
+    "en": "collaborative robots",
+    "brand": "cobot",
+    "web": "split",
+    "queries": 12,
+    "publications": 8
+  },
+  "study-formlabs": {
+    "company": "Formlabs",
+    "domain": "formlabs.com",
+    "industry": "Аддитивное производство",
+    "ru": "фотополимерные 3D принтеры",
+    "en": "resin 3D printers",
+    "brand": "SLA",
+    "web": "split",
+    "queries": 12,
+    "publications": 8
+  },
+  "study-sonos": {
+    "company": "Sonos",
+    "domain": "sonos.com",
+    "industry": "Домашнее аудио",
+    "ru": "беспроводные колонки",
+    "en": "wireless speakers",
+    "brand": "speaker",
+    "web": "split",
+    "queries": 12,
+    "publications": 8
+  }
+}

@@ -1,3 +1,4 @@
+import { connectResearch } from './render/research.js';
 import { mockProjects, portfolioCompanies } from './data/mockData.js';
 import { showNotification } from './notifications.js';
 import { state } from './state.js';
@@ -17,6 +18,7 @@ import {
 } from './api/companyRegistry.js';
 import { setupMarketListeners, loadMarketSummaryForInn, resetMarketState, downloadMarketReport, runAutoMarketAnalysis } from './market/events.js';
 import { marketState } from './market/state.js';
+import { loadPitchDeckTab, setupPitchDeckListeners } from './pitchDeckEvents.js';
 
 // API base URL (adjust for production)
 const API_BASE = 'http://localhost:8000';
@@ -163,6 +165,7 @@ function setupGraphTabHandlers() {
 }
 
 export function setupEventListeners(renderApp) {
+  void connectResearch();
   const roleStartupBtn = document.getElementById('role-startup');
   const roleFundBtn = document.getElementById('role-fund');
   const loginBtn = document.getElementById('login-btn');
@@ -481,9 +484,12 @@ export function setupEventListeners(renderApp) {
       if (tab) {
         state.currentFundTab = tab;
         renderApp();
+        if (tab === 'pitch-decks') loadPitchDeckTab(renderApp);
       }
     });
   });
+
+  setupPitchDeckListeners(renderApp);
 
   // Навигация фонда (фаза "после инвестиции")
   document.querySelectorAll('.post-nav-btn').forEach((btn) => {

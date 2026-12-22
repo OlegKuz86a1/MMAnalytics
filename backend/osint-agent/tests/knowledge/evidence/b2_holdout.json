@@ -1,0 +1,107 @@
+{
+  "synthetic": true,
+  "mode": "exact+text (векторы недоступны)",
+  "answerable": {
+    "hit_at_3": 6,
+    "total": 8,
+    "rate": 0.75
+  },
+  "unanswerable": {
+    "empty_expected": 4,
+    "empty_actual": 4,
+    "false_content_rate": 0.0,
+    "threshold_max_false": 0.05
+  },
+  "per_question_answerable": [
+    {
+      "question": "Какой ресурс зафиксирован в протоколе испытаний?",
+      "expected_needle": "120",
+      "hit": true,
+      "returned": 3,
+      "empty_reason": null
+    },
+    {
+      "question": "Что заявляет команда про ресурс датчика?",
+      "expected_needle": "1 000",
+      "hit": true,
+      "returned": 3,
+      "empty_reason": null
+    },
+    {
+      "question": "Почему отказали по сделке с датчиком?",
+      "expected_needle": "недостаточно",
+      "hit": true,
+      "returned": 3,
+      "empty_reason": null
+    },
+    {
+      "question": "Какие испытания завершились без отказа?",
+      "expected_needle": "120",
+      "hit": true,
+      "returned": 3,
+      "empty_reason": null
+    },
+    {
+      "question": "Какое решение принял комитет по датчику?",
+      "expected_needle": "отказ",
+      "hit": true,
+      "returned": 3,
+      "empty_reason": null
+    },
+    {
+      "question": "Какой вывод сделан по протоколу 120 часов?",
+      "expected_needle": "не установлен",
+      "hit": true,
+      "returned": 2,
+      "empty_reason": null
+    },
+    {
+      "question": "Какова длительность наблюдения по протоколу?",
+      "expected_needle": "120",
+      "hit": false,
+      "returned": 0,
+      "empty_reason": "no_evidence_in_allowed_corpus"
+    },
+    {
+      "question": "Где зафиксирован ресурс 1 000 часов?",
+      "expected_needle": "заявляет",
+      "hit": false,
+      "returned": 3,
+      "empty_reason": null
+    }
+  ],
+  "per_question_unanswerable": [
+    {
+      "question": "Сколько сотрудников у компании?",
+      "returned": 0,
+      "empty_reason": "no_evidence_in_allowed_corpus",
+      "limitations": [
+        "embedding_service_unavailable"
+      ]
+    },
+    {
+      "question": "Какая выручка компании за 2024 год?",
+      "returned": 0,
+      "empty_reason": "no_evidence_in_allowed_corpus",
+      "limitations": [
+        "embedding_service_unavailable"
+      ]
+    },
+    {
+      "question": "Кто аудитор компании?",
+      "returned": 0,
+      "empty_reason": "no_evidence_in_allowed_corpus",
+      "limitations": [
+        "embedding_service_unavailable"
+      ]
+    },
+    {
+      "question": "Какой курс акций компании?",
+      "returned": 0,
+      "empty_reason": "no_evidence_in_allowed_corpus",
+      "limitations": [
+        "embedding_service_unavailable"
+      ]
+    }
+  ]
+}

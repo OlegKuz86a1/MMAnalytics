@@ -1,0 +1,40 @@
+/* Патентный поиск */
+.patent-overview{
+ display:grid;
+ grid-template-columns:minmax(150px,1fr) minmax(0,3fr);
+ align-items:start;
+ gap:var(--space-lg);
+ padding:var(--space-u20);
+ border:1px solid var(--color-rule);
+ border-radius:var(--r);
+ background:var(--color-paper-2)
+}
+.patent-overview h2{font-size:var(--text-md);margin-bottom:var(--space-2xs)}
+.patent-overview select{margin-top:var(--space-xs)}
+.patent-overview p+p{margin-top:var(--space-2xs)}
+.patent-toolbar{flex-wrap:wrap;margin:var(--space-u32) 0 var(--space-xs)}
+.patent-toolbar select{max-width:100%;font-size:var(--text-sm)}
+.patent-result{padding:var(--space-u20) 0;border-bottom:1px solid var(--color-rule)}
+.patent-result:first-child{border-top:1px solid var(--color-rule)}
+.patent-title{display:flex;align-items:flex-start;gap:var(--space-sm)}
+.patent-title>div{flex:1;min-width:0}
+.patent-title h3{margin-top:var(--space-2xs);font-size:var(--text-lg)}
+.patent-title input{width:18px;height:18px;margin:var(--space-2xs) 0 0;flex-shrink:0;cursor:pointer}
+.patent-status{display:inline-flex;align-items:center;gap:var(--space-2xs);border:1px solid var(--edge);border-radius:var(--r-xs);padding:var(--space-2xs) var(--space-xs);font-size:var(--text-xs);color:var(--ink-2)}
+.patent-meta{color:var(--color-muted);font-size:var(--text-sm);margin-top:var(--space-xs)}
+.patent-comparison{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:var(--space-lg);margin:var(--space-md) 0 var(--space-sm)}
+.patent-comparison dt{font-weight:650;font-size:var(--text-sm)}
+.patent-comparison dd{margin:var(--space-2xs) 0 0;font-size:var(--text-sm)}
+.patent-result summary{cursor:pointer;min-height:32px;padding:var(--space-2xs) 0;font-size:var(--text-sm);color:var(--ink-2);width:fit-content}
+.patent-result blockquote{margin:var(--space-xs) 0 0;padding:var(--space-sm);background:var(--shaded);border-radius:var(--r-sm);font-size:var(--text-sm)}
+.patent-save{flex-wrap:wrap;padding:var(--space-md) var(--space-u20);margin-top:var(--space-lg);background:var(--color-paper-2);border-radius:var(--r)}
+.document-note{white-space:pre-line}
+.deal .sectitle{flex-wrap:wrap}
+@media(max-width:46rem){
+ .patent-overview,.patent-comparison{grid-template-columns:minmax(0,1fr);gap:var(--space-sm)}
+ .patent-title{flex-wrap:wrap}
+ .patent-title>div{min-width:75%}
+ .patent-status{align-self:flex-start}
+ .patent-toolbar label{width:100%}
+ .patent-save{padding:var(--space-sm)}
+}

@@ -1,0 +1,19 @@
+# Отдельный экземпляр в локальной сети. Запускать вместе с docker-compose.yml.
+services:
+  radar:
+    environment:
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    mem_limit: 6g
+    cpus: 4
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "${RADAR_LAN_IP:-192.168.1.12}:80:80"
+      - "${RADAR_WIRED_IP:-10.77.0.1}:80:80"
+    volumes:
+      - ./hackathon/Caddyfile.lan:/etc/caddy/Caddyfile:ro
+    depends_on:
+      radar:
+        condition: service_healthy
+    restart: unless-stopped

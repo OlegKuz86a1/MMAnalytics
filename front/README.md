@@ -1,5 +1,7 @@
 # Интерфейс MacroMind Analytics
 
+Для всех экранов и отчётов действуют [правила MMA](../spec/10_DESIGN_AND_COPY.md). Запускайте `npm run check:ui` из каталога `front`.
+
 Одностраничное приложение на JavaScript без React/Vue. Сборка — Vite, стили — Tailwind CSS.
 Это прототип с сочетанием реальных API и демонстрационных экранов.
 Общий статус — в [главном README](../README.md).

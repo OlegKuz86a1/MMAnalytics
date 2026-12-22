@@ -1,0 +1,5 @@
+{
+  "robots":{"ru":"промышленные роботы манипуляторы","en":"industrial robotic arms","web":"split"},
+  "membranes":{"ru":"мембраны обратного осмоса","en":"reverse osmosis membranes","web":"exa"},
+  "hoses":{"ru":"рукава высокого давления для гидравлики","en":"hydraulic high pressure hoses","web":"split","queries":12,"publications":6}
+}

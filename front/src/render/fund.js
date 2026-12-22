@@ -1,3 +1,5 @@
+import { researchTab } from './research.js';
+import { renderPitchDeckTab } from './pitchDeck.js';
 import { mockProjects } from '../data/mockData.js';
 import { formatDate, getStatusColor } from '../utils/helpers.js';
 import { renderHeader } from './header.js';
@@ -62,6 +64,7 @@ function moduleHeader(title, { subtitle = '', loading = false, extra = '' } = {}
 const SECTIONS = [
   { id: 'funnel',       icon: 'git-merge',   label: 'Воронка' },
   { id: 'portfolio',    icon: 'briefcase',   label: 'Портфель' },
+  { id: 'research', icon: 'scan-search', label: 'Исследования' },
   { id: 'weak-signals', icon: 'radio',       label: 'Поиск слабых сигналов' },
   { id: 'archive',      icon: 'archive',     label: 'Архив' },
 ];
@@ -69,6 +72,7 @@ const SECTIONS = [
 const FUNNEL_TABS = [
   { id: 'projects',       icon: 'layers',       label: 'Воронка сделок'     },
   { id: 'check-company',  icon: 'search',       label: 'Поиск'              },
+  { id: 'pitch-decks',    icon: 'file-text',    label: 'Входящие документы'          },
 ];
 
 const PORTFOLIO_TABS = [
@@ -762,6 +766,7 @@ function renderPostContent() {
 
 function renderFunnelContent() {
   if (state.currentFundTab === 'projects') return renderProjectsTab();
+  if (state.currentFundTab === 'pitch-decks') return renderPitchDeckTab();
   // check-person / competency hidden from nav — always render search as fallback
   return renderCheckCompanyTab();
 }
@@ -782,7 +787,7 @@ function renderArchiveContent() {
 
 export function renderFundDashboard() {
   // Hidden tabs (person/competency) — fall back to search if stale state.
-  const tab = ['projects', 'check-company'].includes(state.currentFundTab)
+  const tab = ['projects', 'check-company', 'pitch-decks'].includes(state.currentFundTab)
     ? state.currentFundTab
     : 'check-company';
   if (state.currentFundTab !== tab) state.currentFundTab = tab;
@@ -794,6 +799,7 @@ export function renderFundDashboard() {
         <main class="flex-1 px-6 sm:px-8 lg:px-10 py-8 overflow-y-auto">
           ${state.fundPhase === 'funnel' ? renderFunnelContent()
           : state.fundPhase === 'portfolio' ? renderPostContent()
+          : state.fundPhase === 'research' ? researchTab()
           : state.fundPhase === 'weak-signals' ? renderWeakSignalsTab()
           : renderArchiveContent()}
         </main>

@@ -1,20 +1,26 @@
 """FastAPI application entry point."""
 
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from osint_agent.config import settings
-from osint_agent.utils import setup_logging, get_logger
-from osint_agent.utils.cache import cache
-from osint_agent.api.graph import router as graph_router
-from osint_agent.api.counterparties import router as counterparties_router
-from osint_agent.api.persons import router as persons_router
 from osint_agent.api.companies import router as companies_router
-from osint_agent.api.market import router as market_router
+from osint_agent.api.counterparties import router as counterparties_router
+from osint_agent.api.deals import router as deals_router
+from osint_agent.api.documents import router as documents_router
+from osint_agent.api.graph import router as graph_router
 from osint_agent.api.knowledge import router as knowledge_router
+from osint_agent.api.market import router as market_router
+from osint_agent.api.materials import router as materials_router
+from osint_agent.api.persons import router as persons_router
+from osint_agent.api.pitchdeck import router as pitchdeck_router
+from osint_agent.api.research import router as research_router
+from osint_agent.api.workspace import router as workspace_router
+from osint_agent.config import settings
+from osint_agent.utils import get_logger, setup_logging
+from osint_agent.utils.cache import cache
 
 logger = get_logger(__name__)
 
@@ -41,6 +47,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except Exception as e:
         logger.warning("redis_connection_failed", error=str(e))
 
+    from osint_agent.api.pitchdeck import resume_checks, resume_reports
+
+    resume_checks()
+    if not app.state.standalone_registry:
+        resume_reports()
     yield
 
     # Shutdown
@@ -48,45 +59,56 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("shutdown")
 
 
-app = FastAPI(
-    title="OSINT Agent",
-    description="OSINT Agent for MacroMind Analytics — automated Pre-Due Diligence",
-    version="0.3.0",
-    lifespan=lifespan,
-)
+def create_app(*, legacy=False) -> FastAPI:
+    """The workspace uses company registries only from a startup document session."""
+    app = FastAPI(
+        title="OSINT Agent",
+        description="OSINT Agent for MacroMind Analytics — automated Pre-Due Diligence",
+        version="0.3.0",
+        lifespan=lifespan,
+    )
 
-# CORS — allow frontend dev server
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5174",
-        "http://localhost:5173",
-        "http://localhost:3000",
-        "http://127.0.0.1:5174",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:3000",
-    ],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+    # CORS — allow frontend dev server
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://localhost:5174",
+            "http://localhost:5173",
+            "http://localhost:3000",
+            "http://127.0.0.1:5174",
+            "http://127.0.0.1:5173",
+            "http://127.0.0.1:3000",
+        ],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
-# Include routers
-app.include_router(graph_router)
-app.include_router(counterparties_router)
-app.include_router(persons_router)
-app.include_router(companies_router)
-app.include_router(market_router)
-app.include_router(knowledge_router)
+    app.state.standalone_registry = legacy
+    if legacy:
+        app.include_router(graph_router)
+        app.include_router(counterparties_router)
+        app.include_router(persons_router)
+        app.include_router(companies_router)
+    app.include_router(market_router)
+    app.include_router(knowledge_router)
+    app.include_router(pitchdeck_router)
+    if not legacy:
+        app.include_router(deals_router)
+    app.include_router(workspace_router)
+    app.include_router(documents_router)
+    app.include_router(materials_router)
+    app.include_router(research_router)
+    app.add_api_route("/health", health, methods=["GET"])
+    app.add_api_route("/", root, methods=["GET"])
+    return app
 
 
-@app.get("/health")
 async def health():
     """Health check endpoint."""
     return {"status": "ok", "service": "osint-agent"}
 
 
-@app.get("/")
 async def root():
     """Root endpoint."""
     return {
@@ -96,7 +118,8 @@ async def root():
     }
 
 
-# TODO: Add OSINT endpoints
+# Compatibility entry point for the original development UI on port 5174.
+app = create_app(legacy=True)
 # @app.post("/api/v1/osint/check")
 # async def start_check(request: OSINTRequest):
 #     ...

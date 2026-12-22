@@ -1,0 +1,341 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Внутреннее событие research.snapshot, версия 1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "workspace_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 150
+    },
+    "company_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "deal_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "stage": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 150
+    },
+    "version_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 150
+    },
+    "as_of": {
+      "type": "string",
+      "format": "date"
+    },
+    "classification": {
+      "enum": [
+        "public",
+        "internal",
+        "confidential",
+        "restricted"
+      ]
+    },
+    "status": {
+      "enum": [
+        "ready",
+        "partial",
+        "insufficient_data",
+        "quarantine"
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product": {
+          "type": "string",
+          "minLength": 1
+        },
+        "buyer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "product",
+        "buyer",
+        "region"
+      ]
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "snapshot_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locator": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "snapshot_id",
+          "kind",
+          "published_at",
+          "locator",
+          "quote"
+        ]
+      }
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "section": {
+            "enum": [
+              "market",
+              "demand",
+              "competitors",
+              "technology",
+              "patents",
+              "registry",
+              "pitch",
+              "signals",
+              "decision"
+            ]
+          },
+          "type": {
+            "enum": [
+              "team_claim",
+              "fact",
+              "assumption",
+              "calculation",
+              "forecast",
+              "interpretation",
+              "decision"
+            ]
+          },
+          "review": {
+            "enum": [
+              "unreviewed",
+              "needs_review",
+              "confirmed",
+              "contradiction",
+              "rejected"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 150
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "id",
+          "section",
+          "type",
+          "review",
+          "text",
+          "source_ids"
+        ]
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "section": {
+            "enum": [
+              "market",
+              "demand",
+              "competitors",
+              "technology",
+              "patents",
+              "registry",
+              "pitch",
+              "signals",
+              "decision"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "next_action": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "section",
+          "reason",
+          "next_action"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "workspace_id",
+    "company_id",
+    "deal_id",
+    "stage",
+    "run_id",
+    "version_id",
+    "as_of",
+    "classification",
+    "status",
+    "scope",
+    "sources",
+    "claims",
+    "gaps"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "deal_id": {
+            "type": "string"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "stage": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "classification": {
+            "enum": [
+              "internal",
+              "confidential",
+              "restricted"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "deal_id": {
+            "type": "null"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "stage": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "ready"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "claims": {
+            "minItems": 1
+          },
+          "sources": {
+            "minItems": 1
+          }
+        }
+      }
+    }
+  ]
+}

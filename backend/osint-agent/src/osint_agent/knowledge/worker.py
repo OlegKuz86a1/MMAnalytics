@@ -63,7 +63,13 @@ class KnowledgeJobWorker:
         job_type: str | None = "embed_chunks",
         job_id: str | None = None,
     ) -> dict[str, Any] | None:
+        # Отложенная индексация перенесённой истории (задание Б B1/B2, K3.7).
+        # Сбой векторизации не уничтожает версию: событие остаётся в очереди.
+        from osint_agent.knowledge.ingestion import process_index_outbox
+
         self.repo.sweep_expired_jobs()
+        process_index_outbox(self.repo, limit=25)
+
         job = self.repo.claim_job(
             self.worker_id, job_type=job_type, job_id=job_id, lease_seconds=120
         )

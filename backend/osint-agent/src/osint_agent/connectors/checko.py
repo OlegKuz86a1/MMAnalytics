@@ -162,7 +162,7 @@ class CheckoConnector(BaseConnector):
             return self._error("Превышен лимит запросов или метод недоступен по тарифу")
         return self._error(f"Сервис данных не ответил (HTTP {status})")
 
-    async def _search(self, key: str, params: dict[str, Any]) -> ConnectorResult:
+    async def _search(self, key: str, params: dict[str, Any], *, client=None) -> ConnectorResult:
         """Поиск организаций/ИП (search.md)."""
         by = str(params.get("by") or "name")
         obj = str(params.get("obj") or "org")
@@ -186,7 +186,8 @@ class CheckoConnector(BaseConnector):
             body["active"] = "true" if params.get("active") else "false"
 
         try:
-            client = await self.get_client()
+            if client is None:
+                client = await self.get_client()
             response = await client.post(
                 f"{self.BASE_URL}/search",
                 json=body,
@@ -246,6 +247,7 @@ class CheckoConnector(BaseConnector):
                     "obj": obj,
                     "query": search_query,
                     "total_pages": data.get("СтрВсего"),
+                    "total_records": data.get("ЗапВсего"),
                     "page": data.get("СтрТекущ"),
                     "results": results,
                     "source": "checko",

@@ -1,0 +1,16 @@
+[Unit]
+Description=MMA private search proxy for Exa and Tavily
+
+[Service]
+Type=simple
+WorkingDirectory=%h/apps/mma-harness/search-proxy
+ExecStart=%h/apps/mma-harness/search-proxy/dist/usr/bin/tinyproxy -d -c %h/apps/mma-harness/search-proxy/tinyproxy.conf
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+TasksMax=48
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=MMA private search connection via Happ Xray
+[Service]
+Type=simple
+WorkingDirectory=%h/.config/mma-happ
+ExecStart=%h/.local/opt/mma-happ/app/opt/happ/bin/core/xray run -c %h/.config/mma-happ/config.json
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+StandardOutput=null
+StandardError=null
+[Install]
+WantedBy=default.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=MMA home instance via SSH
+After=mma-public-db.service mma-cache.service
+Wants=mma-public-db.service mma-cache.service
+
+[Service]
+WorkingDirectory=%h/apps/mma-harness
+Environment=PYTHONPATH=%h/apps/mma-harness/osint-agent/src
+Environment=MMA_STATIC_DIR=%h/apps/mma-harness/front
+EnvironmentFile=%h/apps/mma-harness/runtime.env
+ExecStart=%h/apps/mma-harness/.venv/bin/python -m uvicorn web:app --no-proxy-headers --host 127.0.0.1 --port 15175
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+[Install]
+WantedBy=default.target

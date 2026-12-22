@@ -1,0 +1,13 @@
+Port 18080
+Listen 127.0.0.1
+Allow 127.0.0.1
+ConnectPort 443
+Timeout 60
+MaxClients 16
+LogLevel Error
+DisableViaHeader Yes
+Filter "@DIR@/hosts"
+FilterURLs Off
+FilterType fnmatch
+FilterDefaultDeny Yes
+BasicAuth mma @PASSWORD@

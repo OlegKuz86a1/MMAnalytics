@@ -1,17 +1,46 @@
 # Local credentials and service configuration
 .env
 .env.*
+*.env
+*.env.local
+*.env.bak
+*.env.*
 !.env.example
 !.env.*.example
-/venv
+!*.env.example
+venv
+.venv
+venv.crash
+venv.md
+venv.md.*
+.envrc
+.secrets/
+secrets/
+secrets.json
+secrets.yaml
+secrets.yml
+credentials.json
+credentials.*
+service-account*.json
+*.secret
+*.token
+*.p12
+*.pfx
+*.jks
+*.kdbx
+*.ovpn
+*.ppk
+.ssh/
+.netrc
+.pypirc
+.npmrc
 *.pem
 *.key
 id_rsa*
 id_ed25519*
+id_ecdsa*
 
 # Dependencies and generated artifacts
-**/.venv/
-**/venv/
 **/node_modules/
 **/dist/
 **/build/
@@ -33,6 +62,12 @@ coverage/
 *.log
 
 # Runtime company data, private documents, caches, databases
+/runtime/
+/projects/
+/uploads/
+/reports/
+/*_JOURNAL.md
+/checks/*.md
 /data/knowledge-objects/
 /data/incognita/*
 !/data/incognita/questions_ab_template.json
@@ -44,6 +79,7 @@ coverage/
 *.sqlite
 *.sqlite3
 *.sqlite-*
+*.sqlite3-*
 *.dump
 *.sql.gz
 **/backups/
@@ -56,3 +92,4 @@ coverage/
 .DS_Store
 Thumbs.db
 *~
+
