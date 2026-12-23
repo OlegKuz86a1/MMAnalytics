@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -62,7 +63,8 @@ def settings(args, tag):
     require(not (args.nli or args.gliner) or args.live, "Select live mode for NLP")
     require(not args.live or re.fullmatch("[a-f0-9]{64}", revision), "Set the trusted model fingerprint")
     require(args.target != "production" or os.getenv("MMA_DEMO_HOST"), "Set the public demo hostname")
-    return dict(target=args.target, release=tag, live=args.live, model=args.model, revision=revision,
+    persistent = as_bool(os.getenv("MMA_PERSISTENCE") or ("true" if args.target == "production" else "false"))
+    return dict(target=args.target, release=tag, live=args.live, persistent=persistent, model=args.model, revision=revision,
                 gliner=args.gliner, nli=args.nli, concurrency=args.concurrency, llm_port=port,
                 hostname=os.getenv("MMA_DEMO_HOST", "example.invalid") if args.target == "production" else "example.invalid",
                 weights=os.getenv("MMA_WEIGHTS_DIR", "/srv/mma-expert/weights"))
@@ -82,13 +84,79 @@ def render(directory, variables, apply):
     if apply:
         run("terraform", "apply", "-input=false", "-no-color", "deploy.tfplan", cwd=directory, capture=True)
         (directory / "deploy.tfplan").unlink()
-        for config in directory.glob("*.conf"):
+        for config in [*directory.glob("*.conf"), *directory.glob("*.sql")]:
             config.chmod(0o644)
         profile = json.loads(run("terraform", "output", "-json", "profile", cwd=directory, capture=True))
         (directory / "release.json").write_text(json.dumps(profile))
     print("Validated", variables["target"], variables["release"], variables["model"],
           "live", variables["live"], "GLiNER", variables["gliner"], "NLI", variables["nli"],
           "jobs", variables["concurrency"], flush=True)
+
+
+def ensure_audit_key(path):
+    existing = path.read_bytes()
+    prefix = b"MMA_AUDIT_HMAC_KEY="
+    keys = re.findall(rb"(?m)^[ \t]*(?:export[ \t]+)?MMA_AUDIT_HMAC_KEY[ \t]*=([^\r\n]*)", existing)
+    require(len(keys) <= 1, "Duplicate audit signing keys")
+    if keys:
+        require(bool(keys[0].strip()) and keys[0].strip() not in (b"''", b'""'), "Restore the audit signing key")
+        return
+    line = prefix + secrets.token_hex(32).encode("ascii") + b"\n"
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+        updated = Path(temp) / "audit.env"
+        with updated.open("xb") as stream:
+            updated.chmod(0o600)
+            stream.write(existing)
+            if not existing.endswith(b"\n"):
+                stream.write(b"\n")
+            stream.write(line)
+            stream.flush()
+            os.fsync(stream.fileno())
+        updated.replace(path)
+
+
+def create_credentials(root, target):
+    folder = root / "credentials"
+    require(not any((path / ".git").exists() for path in (root, *root.parents)),
+            "Place the release directory outside Git")
+    require(root.is_dir() and not root.is_symlink() and root.stat().st_uid == os.getuid()
+            and root.stat().st_mode & 0o077 == 0, "Protect the release directory")
+    require(not folder.is_symlink(), "Invalid credential path")
+    names = ("db_admin", "db_gateway", "db_writer", "redis_password", "s3_admin_key", "s3_secret")
+    if not folder.exists():
+        existing = run("docker", "volume", "ls", "--quiet", "--filter",
+                       f"label=com.docker.compose.project=mma-expert-{target}", capture=True)
+        require(not any(line.endswith(("_db_data", "_redis_data", "_object_data")) for line in existing.splitlines()),
+                "Restore the original credentials before mounting existing volumes")
+        staging = Path(tempfile.mkdtemp(dir=root))
+        try:
+            values = {key: secrets.token_hex(24) for key in names}
+            values["s3_admin"] = secrets.token_hex(10)
+            values["s3_access"] = secrets.token_hex(10)
+            values["redis_config"] = ("bind 0.0.0.0\nprotected-mode yes\nappendonly yes\n"
+                                      "maxmemory 256mb\nmaxmemory-policy noeviction\n"
+                                      f"requirepass {values['redis_password']}\n")
+            port = 15432 if target == "production" else 15433
+            values["audit.env"] = ("MMA_AUDIT_DATABASE_URL=postgresql://mma_writer:"
+                                   f"{values['db_writer']}@127.0.0.1:{port}/mma_audit\n")
+            for key, value in values.items():
+                path = staging / key
+                path.write_text(value)
+                path.chmod(0o600 if key == "audit.env" else 0o444)
+            ensure_audit_key(staging / "audit.env")
+            staging.rename(folder)
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging)
+    require(folder.is_dir() and folder.stat().st_uid == os.getuid()
+            and folder.stat().st_mode & 0o077 == 0, "Protect the credential directory")
+    for key in (*names, "s3_admin", "s3_access", "redis_config", "audit.env"):
+        path = folder / key
+        mode = 0o600 if key == "audit.env" else 0o444
+        require(not path.is_symlink() and path.is_file() and path.stat().st_uid == os.getuid()
+                and path.stat().st_mode & 0o777 == mode and path.stat().st_size > 0,
+                "Restore missing or invalid release credentials")
+    ensure_audit_key(folder / "audit.env")
 
 
 def play(book, **values):
@@ -125,6 +193,8 @@ def ensure_idle(directory):
 
 def change(directory, target, infer):
     data = read_profile(directory)
+    if data.get("persistent"):
+        require((directory.parent / "credentials").is_dir(), "Restore the release credential directory")
     play("switch.yml", directory=str(directory), target=target, infer=infer and data["live"],
          **{k: data[k] for k in ("model", "live", "origin", "port")})
 
@@ -188,7 +258,9 @@ def build(args, root):
     for part in ("gliner", "nli"):
         if spec[part]:
             require((Path(spec["weights"]) / part / "model.safetensors").is_file(), "Missing weights for " + part)
-    play("build.yml", source=str(source), directory=str(folder), tag=tag, target=args.target,
+    if spec["persistent"]:
+        create_credentials(root, args.target)
+    play("build.yml", source=str(source), directory=str(folder), tag=tag, target=args.target, persistent=spec["persistent"],
          live=args.live, nlp=args.gliner or args.nli)
     return folder
 

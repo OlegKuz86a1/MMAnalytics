@@ -11,11 +11,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ops import release
 
 
-def check(target, port, model, live):
+def check(target, port, model, live, persistent):
     flags = ["plan", "--target", target, "--model", model, "--live", str(live).lower()]
     if live:
         flags.extend(["--gliner", "true", "--nli", "true"])
     values = {
+        "MMA_PERSISTENCE": str(persistent).lower(),
         "MMA_DEMO_HOST": "demo.example.org",
         "MMA_QWEN27_PORT": str(port),
         "MMA_QWEN4_PORT": str(port),
@@ -36,7 +37,20 @@ def check(target, port, model, live):
         assert services["gateway"]["ports"] == [f"127.0.0.1:{expected_port}:8080"]
         assert services["gateway"]["environment"]["DEMO_SECURE_COOKIE"] == str(target == "production").lower()
         assert all(service["read_only"] for service in services.values())
-        assert not any("ports" in service for key, service in services.items() if key != "gateway")
+        assert not any("ports" in service for key, service in services.items() if key not in {"gateway", "db"})
+        if persistent:
+            assert services["db"]["ports"] == [f"127.0.0.1:{15433 if target == 'demo' else 15432}:5432"]
+            assert stack["networks"]["storage"]["internal"]
+            assert all("storage" in services[name]["networks"] for name in ("redis", "gateway", "minio", "db"))
+            assert {"db_data", "object_data", "redis_data"} <= stack["volumes"].keys()
+            assert services["gateway"]["environment"]["MMA_PERSISTENCE"] == "true"
+            assert set(services["gateway"]["secrets"]) == {"db_gateway", "redis_password", "s3_access", "s3_secret"}
+            assert all(value["file"] == "../credentials/" + key for key, value in stack["secrets"].items())
+            assert (path / "init.sql").exists()
+            services = {k: v for k, v in services.items() if k not in {"db", "redis", "minio", "provision"}}
+        else:
+            assert not stack["secrets"] and "storage" not in stack["networks"]
+            assert not services["gateway"]["secrets"] and not (path / "init.sql").exists()
         if not live:
             assert set(services) == {"gateway"}
             return
@@ -52,6 +66,7 @@ def check(target, port, model, live):
 
 
 if __name__ == "__main__":
-    check("demo", 8090, "qwen4", False)
-    check("demo", 8090, "qwen4", True)
-    check("production", 11434, "qwen3.5:27b-q4_K_M", True)
+    check("demo", 8090, "qwen4", False, False)
+    check("demo", 8090, "qwen4", False, True)
+    check("demo", 8090, "qwen4", True, False)
+    check("production", 11434, "qwen3.5:27b-q4_K_M", True, True)
