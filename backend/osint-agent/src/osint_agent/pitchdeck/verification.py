@@ -25,6 +25,7 @@ from osint_agent.research.service import Topic, root
 
 from .entities import _INN, valid_ogrn
 from .intelligence import sector
+from .private import secret, workspace_inference
 
 
 class RegistryOnly(BaseModel):
@@ -54,8 +55,9 @@ class PublicProfile(BaseModel):
 
 
 def credentials():
+    read = secret if workspace_inference() else os.getenv
     return {
-        name: os.getenv("MMA_DECK_" + name, "")
+        name: read("MMA_DECK_" + name) or ""
         for name in ("CHECKO_API_KEY", "EXA_API_KEY", "TAVILY_API_KEY")
     }
 

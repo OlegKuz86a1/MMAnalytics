@@ -13,6 +13,7 @@ import httpx
 
 from osint_agent import event_log
 from osint_agent.market.providers.yandex_llm import LLMError, LLMResult
+from osint_agent.pitchdeck.private import workspace_inference
 
 
 class LocalLLMSettings:
@@ -71,7 +72,9 @@ class LocalLLM:
         url = s.base_url.removesuffix('/v1') + '/health'
         try:
             if self._client is None:
-                self._client = httpx.AsyncClient(timeout=httpx.Timeout(s.timeout_s))
+                self._client = httpx.AsyncClient(
+                    timeout=httpx.Timeout(s.timeout_s), trust_env=workspace_inference() is None
+                )
             response = await self._client.get(url, headers=s.headers, timeout=5.0)
             if response.status_code >= 400:
                 return LLMResult(text='', ok=False, error_code='unavailable', model=s.model)
@@ -114,7 +117,9 @@ class LocalLLM:
                 "json_schema": {"name": "market_response", "strict": True, "schema": json_schema},
             }
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=httpx.Timeout(s.timeout_s))
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(s.timeout_s), trust_env=workspace_inference() is None
+            )
         try:
             r = await event_log.model_post(
                 self._client, s.endpoint, operation="market.local",

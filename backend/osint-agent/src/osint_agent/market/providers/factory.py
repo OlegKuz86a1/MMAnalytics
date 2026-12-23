@@ -22,6 +22,19 @@ def get_llm_client(
 ) -> "YandexStudioLLM | LocalLLM":
     """Return the configured LLM client. One way for all callers."""
     from osint_agent.config import settings
+    from osint_agent.pitchdeck.private import workspace_inference
+
+    if url := workspace_inference():
+        from osint_agent.market.providers.local_llm import LocalLLM, LocalLLMSettings
+
+        profile = LocalLLMSettings(
+            base_url=url,
+            model="qwen4",
+            timeout_s=local_profile.timeout_s if local_profile else settings.llm_timeout_s,
+            max_tokens=local_profile.max_tokens if local_profile else settings.llm_max_tokens,
+            context_size=settings.llm_context_size,
+        )
+        return LocalLLM(settings=profile, client=local_http)
 
     provider = (settings.llm_provider or "yandex").lower()
 

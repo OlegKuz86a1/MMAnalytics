@@ -204,10 +204,10 @@ def _label(value, limit=96):
     )
 
 
-def _actor(identity):
-    key = os.getenv("MMA_AUDIT_HMAC_KEY")
+def _actor(identity, key=None):
+    key = key or os.getenv("MMA_AUDIT_HMAC_KEY", "").encode()
     if key and identity:
-        return hmac.digest(key.encode(), str(identity).encode(), "sha256").hex()
+        return hmac.digest(key, str(identity).encode(), "sha256").hex()
     return None
 
 
@@ -397,11 +397,43 @@ def recovery(writer):
         _trace.reset(token)
 
 
+def job_identity():
+    trace = _trace.get()
+    return {
+        "run_id": str((trace and trace.run_id) or uuid4()),
+        "session_id": str(trace.session_id) if trace and trace.session_id else None,
+        "request_id": str(trace.request_id) if trace and trace.request_id else None,
+        "source_ip": trace.source_ip if trace else None,
+        "authenticated": bool(trace and trace.authenticated),
+        "actor_id": trace.actor_id if trace else None,
+    }
+
+
+@contextmanager
+def job_trace(writer, project_id, identity):
+    trace = Trace(
+        writer=writer,
+        project_id=project_id,
+        run_id=_uuid(identity.get("run_id")),
+        request_id=_uuid(identity.get("request_id")),
+        session_id=_uuid(identity.get("session_id")),
+        authenticated=identity.get("authenticated") is True,
+        actor_id=identity.get("actor_id"),
+        source_ip=identity.get("source_ip"),
+    )
+    token = _trace.set(trace if writer else None)
+    try:
+        yield
+    finally:
+        _trace.reset(token)
+
+
 class AuditMiddleware:
-    def __init__(self, app, writer):
+    def __init__(self, app, writer, key=None):
         self.app = app
         self.writer = writer
-        self.key = os.getenv("MMA_AUDIT_HMAC_KEY", "").encode() or secrets.token_bytes(32)
+        self.actor_key = key or os.getenv("MMA_AUDIT_HMAC_KEY", "").encode()
+        self.key = self.actor_key or secrets.token_bytes(32)
 
     def _session(self, scope):
         value = Request(scope).cookies.get(COOKIE, "")
@@ -438,11 +470,13 @@ class AuditMiddleware:
             Trace(
                 writer=self.writer,
                 session_id=sid,
-                request_id=uuid4(),
+                request_id=_uuid(scope.get("mma_request_id")) or uuid4(),
                 run_id=uuid4(),
-                source_ip=_ip(scope.get("client")),
+                source_ip=scope.get("mma_network") if scope.get("mma_private_gateway")
+                else _ip(scope.get("client")),
                 authenticated=authorized,
-                actor_id=_actor(getattr(user, "username", None)) if authorized else None,
+                actor_id=_actor(getattr(user, "username", None), self.actor_key)
+                if authorized else None,
             )
         )
         timer = _Timer()

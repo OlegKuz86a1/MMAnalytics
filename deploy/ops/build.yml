@@ -7,7 +7,8 @@
       ansible.builtin.assert:
         that:
           - tag is match('^[a-f0-9]{12}-[0-9]{1,20}$')
-          - target in ['demo','production']
+          - target in ['demo','production','workspace']
+          - component in ['gateway','worker','inference','all']
           - live is boolean
           - nlp is boolean
           - not nlp or live
@@ -20,24 +21,31 @@
         argv: [docker, build, --pull, --file, expert/gateway/Dockerfile, --tag, "mma-expert-gateway:{{ tag }}", "."]
         chdir: "{{ source }}"
       changed_when: true
-    - name: Build isolated worker
+      when: component in ['gateway', 'all']
+    - name: Build processing service
       ansible.builtin.command:
-        argv: [docker, build, --pull, --file, expert/worker/Dockerfile, --build-arg, "WITH_NLP={{ nlp | ternary('true','false') }}", --tag, "mma-expert-worker:{{ tag }}", "."]
+        argv: [docker, build, --pull, --file, "{{ 'expert/worker/Dockerfile.workspace' if target == 'workspace' else 'expert/worker/Dockerfile' }}", --tag, "mma-expert-worker:{{ tag }}", "."]
         chdir: "{{ source }}"
-      when: live
+      when: live and component in ['worker', 'all']
+      changed_when: true
+    - name: Build model service
+      ansible.builtin.command:
+        argv: [docker, build, --pull, --file, services/inference/Dockerfile, --build-arg, "WITH_NLP={{ nlp | ternary('true','false') }}", --tag, "mma-expert-inference:{{ tag }}", "."]
+        chdir: "{{ source }}"
+      when: live and component in ['inference', 'all']
       changed_when: true
     - name: Prepare local LLM bridge
       ansible.builtin.command:
         argv: [docker, compose, -f, "{{ directory }}/compose.json", pull, model, loopback]
-      when: live
+      when: live and component == 'all'
       changed_when: true
     - name: Fetch database and cache images
       ansible.builtin.command:
         argv: [docker, compose, -f, "{{ directory }}/compose.json", pull, db, redis]
-      when: persistent
+      when: persistent and component == 'all'
       changed_when: true
     - name: Build storage service and scoped account provisioner
       ansible.builtin.command:
         argv: [docker, build, --pull, --tag, "mma-expert-storage:{{ tag }}", "{{ playbook_dir }}/storage"]
-      when: persistent
+      when: persistent and component == 'all'
       changed_when: true

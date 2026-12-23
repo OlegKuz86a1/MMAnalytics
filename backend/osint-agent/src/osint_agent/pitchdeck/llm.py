@@ -10,6 +10,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from osint_agent.pitchdeck.private import workspace_inference
+
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
@@ -136,7 +138,8 @@ class LocalTextClient(OllamaClient):
     """Text-only llama-swap endpoint on the same host as the upload worker."""
 
     def __init__(self, base_url, model, *, transport=None):
-        if base_url != "http://127.0.0.1:8090/v1" or model != "qwen4":
+        endpoint = workspace_inference() or "http://127.0.0.1:8090/v1"
+        if base_url != endpoint or model != "qwen4":
             raise LocalLLMError("remote_llm_refused", "Проверьте локальный профиль Qwen4.")
         self.base_url = base_url
         self.model = model

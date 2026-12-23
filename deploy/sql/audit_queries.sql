@@ -49,4 +49,13 @@ SELECT first_event, service, session_id, run_id, operation, status, now()-first_
 FROM public.audit_report_runs
 WHERE status IN ('queued','started') AND first_event < now()-interval '10 minutes'
 ORDER BY first_event DESC LIMIT 100;
+SELECT session_id, project_id, run_id, operation,
+       count(*) FILTER (WHERE status='started') AS attempts,
+       count(*) FILTER (WHERE error_code='worker_interrupted') AS resumes,
+       (array_agg(status ORDER BY recorded_at DESC, occurred_at DESC))[1] AS last_status,
+       max(occurred_at) AS last_event
+FROM public.audit_events
+WHERE event_type='processing.job' AND occurred_at >= now() - interval '7 days'
+GROUP BY session_id, project_id, run_id, operation
+ORDER BY last_event DESC LIMIT 100;
 COMMIT;

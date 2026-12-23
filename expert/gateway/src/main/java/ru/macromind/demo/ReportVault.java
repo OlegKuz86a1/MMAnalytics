@@ -33,6 +33,7 @@ class ReportVault implements ApplicationRunner {
     private final MinioClient storage;
     private final TransactionTemplate transactions;
     private final String bucket;
+    private final boolean workspace;
     private final Map<String, String> documents = new ConcurrentHashMap<>();
 
     ReportVault(Reports reports, JdbcTemplate db, ObjectMapper json, MinioClient storage,
@@ -43,6 +44,7 @@ class ReportVault implements ApplicationRunner {
         this.storage = storage;
         this.transactions = transactions;
         this.bucket = env.getRequiredProperty("MMA_S3_BUCKET");
+        this.workspace = env.getProperty("mma.workspace.enabled", Boolean.class, false);
     }
 
     static String digest(byte[] data) {
@@ -79,6 +81,9 @@ class ReportVault implements ApplicationRunner {
         if (!storage.bucketExists(BucketExistsArgs.builder().bucket(bucket).build())) {
             storage.makeBucket(MakeBucketArgs.builder().bucket(bucket).build());
         }
+        if (workspace) {
+            return;
+        }
         for (int id = 1; id <= 4; id++) {
             byte[] bytes;
             try (var in = new ClassPathResource("demo/" + id + ".pdf").getInputStream()) {
@@ -99,7 +104,7 @@ class ReportVault implements ApplicationRunner {
 
     boolean ready() {
         try {
-            return documents.size() == 4 && Integer.valueOf(1).equals(db.queryForObject("SELECT 1", Integer.class))
+            return (workspace || documents.size() == 4) && Integer.valueOf(1).equals(db.queryForObject("SELECT 1", Integer.class))
                     && storage.bucketExists(BucketExistsArgs.builder().bucket(bucket).build());
         } catch (Exception unavailable) {
             return false;

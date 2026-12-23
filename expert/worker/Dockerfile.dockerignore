@@ -30,3 +30,4 @@
 !backend/osint-agent/src/osint_agent/pitchdeck/methodology/form.json
 !backend/osint-agent/src/osint_agent/pitchdeck/methodology/groups.json
 !backend/osint-agent/src/osint_agent/pitchdeck/methodology/prompts.json
+!backend/osint-agent/src/osint_agent/pitchdeck/private.py

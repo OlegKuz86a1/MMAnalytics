@@ -13,6 +13,7 @@ from dotenv import dotenv_values
 
 from osint_agent.market.providers.factory import get_llm_client
 from osint_agent.market.providers.local_llm import LocalLLMSettings
+from osint_agent.pitchdeck.private import workspace_inference
 from osint_agent.research import memo
 from osint_agent.research.grounding import VERSION, catalog, digest, validate
 from osint_agent.research.interpretation import interpret_once
@@ -24,6 +25,8 @@ class ReviewUnavailable(Exception):  # noqa: N818 - existing public exception
 
 
 def profile():
+    if url := workspace_inference():
+        return LocalLLMSettings(model="qwen4", base_url=url, max_tokens=300, timeout_s=150)
     path = Path(__file__).resolve().parents[3] / "profiles/qwen4-test.env"
     cfg = dotenv_values(path, interpolate=False)
     if (

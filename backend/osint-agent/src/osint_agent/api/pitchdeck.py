@@ -17,11 +17,12 @@ from osint_agent.config import settings
 from osint_agent.pitchdeck import automatic as auto
 from osint_agent.pitchdeck import identity_review, workflow
 from osint_agent.pitchdeck import verification as v
-from osint_agent.pitchdeck.documents import load
+from osint_agent.pitchdeck.documents import load, read_office
 from osint_agent.pitchdeck.documents import read_original as read_deck
 from osint_agent.pitchdeck.ingest import DeckReadError, sniff_kind
 from osint_agent.pitchdeck.llm import LocalLLMError, LocalTextClient, OllamaClient
 from osint_agent.pitchdeck.pipeline import analyze_deck
+from osint_agent.pitchdeck.private import workspace_inference
 from osint_agent.pitchdeck.references import attach_references
 from osint_agent.pitchdeck.repository import PitchDeckRepository
 from osint_agent.utils import get_logger
@@ -44,6 +45,8 @@ def get_repository() -> PitchDeckRepository:
 
 
 def build_client() -> OllamaClient:
+    if endpoint := workspace_inference():
+        return LocalTextClient(endpoint, "qwen4")
     if endpoint := os.environ.get("PITCHDECK_LOCAL_API"):
         return LocalTextClient(endpoint, settings.pitchdeck_model)
     return OllamaClient(
@@ -66,7 +69,8 @@ async def run_analysis(
             return
         try:
             if raws is None:
-                raws = await asyncio.to_thread(read_deck, path)
+                reader = read_office if path.suffix in (".xlsx", ".docx") else read_deck
+                raws = await asyncio.to_thread(reader, path)
             for raw in raws:
                 if raw.image_png:
                     repository.slide_path(analysis_id, raw.number).write_bytes(raw.image_png)
@@ -84,6 +88,10 @@ async def run_analysis(
                 input_mode="text" if isinstance(client, LocalTextClient) else "text+image",
             )
             enabled = auto_enabled() and result.report_version >= 2
+            if repository.jobs and not await asyncio.to_thread(
+                repository.jobs.unchanged, analysis_id
+            ):
+                raise DeckReadError("Изменились материалы проекта. Загрузите документы ещё раз.")
             repository.set_done(analysis_id, result, verify=enabled)
             if enabled:
                 schedule_check(repository, analysis_id)
@@ -96,6 +104,8 @@ async def run_analysis(
             repository.set_failed(analysis_id, "unreadable_deck", str(exc))
         except LocalLLMError as exc:
             event_log.failed(exc.code)
+            if repository.jobs and exc.code == "llm_unavailable":
+                raise
             repository.set_failed(analysis_id, exc.code, exc.message)
         except Exception as exc:  # noqa: BLE001 - a job must always reach a final status
             logger.error("pitchdeck_failed", analysis_id=analysis_id, error=type(exc).__name__)
@@ -164,9 +174,17 @@ async def create_analysis(file: UploadFile = File(...)) -> dict[str, Any]:
     analysis_id = repository.create(filename, suffix, content)
     event_log.bind_project(analysis_id)
     event_log.document("document.upload", "deck.create", content=content, name=filename)
-    task = asyncio.create_task(run_analysis(analysis_id, repository, client))
-    _tasks.add(task)
-    task.add_done_callback(_tasks.discard)
+    if repository.jobs:
+        await client.aclose()
+        try:
+            repository.jobs.submit(analysis_id, "analysis")
+        except Exception:
+            repository.delete(analysis_id)
+            raise
+    else:
+        task = asyncio.create_task(run_analysis(analysis_id, repository, client))
+        _tasks.add(task)
+        task.add_done_callback(_tasks.discard)
     return {"id": analysis_id, "status": "queued"}
 
 
@@ -203,6 +221,8 @@ async def get_analysis(analysis_id: str) -> dict[str, Any]:
     record["workflow"] = workflow.status(
         record, repo.folder(aid), busy.get(aid), checking(aid), summary
     )
+    if repo.jobs:
+        record["jobs"] = repo.jobs.history(aid)
     return record
 
 
@@ -229,6 +249,10 @@ def schedule_check(repo, aid):
     if aid in _verifying:
         return
     event_log.bind_project(aid)
+    if repo.jobs:
+        repo.jobs.submit(aid, "check")
+        _verifying.add(aid)
+        return
     _verifying.add(aid)
     task = asyncio.create_task(run_check(repo, aid))
     _tasks.add(task)
@@ -283,6 +307,9 @@ async def run_check(repo, aid):
             if not current or current["updated_at"] != rec["updated_at"]:
                 event_log.cancelled()
                 return
+            if repo.jobs and not await asyncio.to_thread(repo.jobs.unchanged, aid):
+                workflow.finish(folder)
+                raise ValueError("inputs_changed")
             evidence = result.pop("identity_review", None)
             v.retain_sources(old, result)
             if old and (
@@ -366,7 +393,8 @@ async def verify_analysis(analysis_id: str, profile: v.PublicProfile, request: R
     _verifying.add(aid)
     try:
         try:
-            client = build_client() if os.environ.get("PITCHDECK_LOCAL_API") else None
+            local = workspace_inference() or os.environ.get("PITCHDECK_LOCAL_API")
+            client = build_client() if local else None
             try:
                 checked = await asyncio.wait_for(
                     v.verify(report, profile, v.credentials(), review, model=client), 475

@@ -47,7 +47,11 @@ class Note(BaseModel):
 
 
 def local():
-    if not os.environ.get("PITCHDECK_LOCAL_API") and api.settings.pitchdeck_allow_remote_llm:
+    if (
+        not api.workspace_inference()
+        and not os.environ.get("PITCHDECK_LOCAL_API")
+        and api.settings.pitchdeck_allow_remote_llm
+    ):
         raise HTTPException(503, "Для документов нужна локальная модель.")
     return api.build_client()
 
@@ -95,7 +99,7 @@ async def incoming(files, existing):
 @router.post("", status_code=202)
 async def create(files: Files, request: Request):
     async with _upload:
-        if api._gate.locked():
+        if not api.workspace_inference() and api._gate.locked():
             raise HTTPException(409, "Дождитесь окончания разбора предыдущего документа.")
         docs, data, raw = await incoming(files, [])
         client = local()
@@ -111,9 +115,13 @@ async def create(files: Files, request: Request):
             if not getattr(request.app.state, "standalone_registry", False):
                 workflow.request_report(repo.folder(aid))
             event_log.bind_project(aid)
-            task = asyncio.create_task(api.run_analysis(aid, repo, client, raw))
-            api._tasks.add(task)
-            task.add_done_callback(api._tasks.discard)
+            if repo.jobs:
+                await client.aclose()
+                repo.jobs.submit(aid, "analysis")
+            else:
+                task = asyncio.create_task(api.run_analysis(aid, repo, client, raw))
+                api._tasks.add(task)
+                task.add_done_callback(api._tasks.discard)
         except Exception as exc:
             await client.aclose()
             if aid:
@@ -419,6 +427,8 @@ async def generate(key, rec, folder, docs):
                 if folder.exists():
                     progress("Публикуем отчёт")
                     def unchanged():
+                        if api.workspace_inference() and not api.get_repository().jobs.unchanged(key):
+                            return False
                         if not rec.get("result") or not report.get("revision"):
                             return True
                         repo = api.get_repository()
@@ -445,6 +455,12 @@ async def generate(key, rec, folder, docs):
         api.logger.warning("report_inputs_changed")
     except Exception as exc:
         event_log.failed(exc)
+        if (
+            api.workspace_inference()
+            and isinstance(exc, LocalLLMError)
+            and exc.code == "llm_unavailable"
+        ):
+            raise
         api.logger.warning("project_form_failed", reason=type(exc).__name__)
         if folder.exists():
             d.store(
@@ -462,9 +478,13 @@ def start(key, rec, folder, docs):
     if key in busy or api.checking(key):
         raise HTTPException(409, "Дождитесь окончания обработки проекта.")
     workflow.request_report(folder)
-    busy[key] = "Отчёт в очереди"
     event_log.bind_project(key)
+    if api.workspace_inference():
+        api.get_repository().jobs.submit(key, "report", workflow.pending(folder)["version"])
+    busy[key] = "Отчёт в очереди"
     event_log.emit("report.generate", "project.summary", "queued")
+    if api.workspace_inference():
+        return
     task = asyncio.create_task(generate(key, rec, folder, docs))
     api._tasks.add(task)
     task.add_done_callback(api._tasks.discard)
@@ -479,6 +499,8 @@ def continue_report(repo, key):
     if not intent:
         return
     rec = repo.get(key)
+    if repo.jobs and rec and rec["status"] in ("queued", "running"):
+        return
     if not rec or rec["status"] != "done":
         workflow.finish(folder)
         return

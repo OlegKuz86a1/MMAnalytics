@@ -22,6 +22,8 @@ from osint_agent.research.standalone import Section, archive
 
 
 async def local(request: Request):
+    if request.scope.get("mma_private_gateway") is True:
+        return
     try:
         ok = request.client and ip_address(request.client.host).is_loopback
     except ValueError:

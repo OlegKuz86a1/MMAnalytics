@@ -69,9 +69,13 @@ def _build_report_meta() -> dict[str, Any]:
     """Model/config/search identifiers for report versioning (§3)."""
     try:
         from osint_agent.config import settings
+        from osint_agent.pitchdeck.private import workspace_inference
+
         llm_provider = settings.llm_provider or "yandex"
         llm_model = settings.llm_model or (settings.yandex_folder_id and "qwen3.6-35b-a3b") or ""
         llm_base = settings.llm_base_url or ""
+        if workspace_inference():
+            llm_provider, llm_model, llm_base = "local", "qwen4", ""
         search_provider = settings.search_provider or "yandex"
         return {
             "llm_provider": llm_provider,

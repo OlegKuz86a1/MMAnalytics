@@ -5,8 +5,13 @@
 !front/vite.expert.config.js
 !front/expert.html
 !front/src/
-!front/src/expert/
-!front/src/expert/**
+!front/src/**
+!front/public/
+!front/public/logo-macromind.png
+!front/workbench.html
+!front/postcss.config.js
+!front/tailwind.config.js
+!front/vite.home.config.js
 !front/tests/
 !front/tests/expert.test.js
 !prototype/
@@ -26,3 +31,5 @@
 **/*.pem
 **/*.key
 **/.DS_Store
+expert/gateway/src/main/resources/static/
+expert/gateway/src/main/resources/workspace/

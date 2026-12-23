@@ -38,6 +38,8 @@ def _now() -> str:
 
 
 class PitchDeckRepository:
+    jobs = None
+
     def __init__(self, root: Path):
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
@@ -178,6 +180,8 @@ class PitchDeckRepository:
 
     def delete(self, analysis_id: str) -> bool:
         with self._connect() as db:
+            if self.jobs is not None:
+                db.execute("DELETE FROM processing_jobs WHERE analysis_id=?", (analysis_id,))
             db.execute("DELETE FROM verification_jobs WHERE analysis_id=?", (analysis_id,))
             cursor = db.execute("DELETE FROM analyses WHERE id=?", (analysis_id,))
         shutil.rmtree(self.folder(analysis_id), ignore_errors=True)

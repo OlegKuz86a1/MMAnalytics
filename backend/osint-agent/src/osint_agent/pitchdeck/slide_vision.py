@@ -96,7 +96,9 @@ _GATE = asyncio.Semaphore(1)
 
 
 def enabled():
-    return os.getenv("MMA_SLIDE_VISION") == "1"
+    from osint_agent.pitchdeck.private import workspace_inference
+
+    return workspace_inference() is None and os.getenv("MMA_SLIDE_VISION") == "1"
 
 
 def jpeg(png):

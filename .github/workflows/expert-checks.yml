@@ -6,14 +6,15 @@ name: Expert demo checks
       - '.github/workflows/expert-checks.yml'
       - 'deploy/**'
       - 'expert/**'
+      - 'services/inference/**'
+      - 'front/workbench.html'
+      - 'front/vite.home.config.js'
       - 'front/expert.html'
       - 'front/package*.json'
-      - 'front/src/expert/**'
+      - 'front/src/**'
       - 'front/tests/expert.test.js'
       - 'front/vite.expert.config.js'
-      - 'backend/osint-agent/src/osint_agent/editorial.py'
-      - 'backend/osint-agent/src/osint_agent/event_log.py'
-      - 'backend/osint-agent/src/osint_agent/pitchdeck/**'
+      - 'backend/osint-agent/**'
       - 'prototype/**'
   workflow_dispatch:
 
@@ -56,6 +57,10 @@ jobs:
         run: python -B deploy/checks/profiles.py
       - name: Build and test the Python worker without model weights
         run: docker build --file expert/worker/Dockerfile --tag expert-worker:ci .
+      - name: Check inference image and private processing image
+        run: |
+          docker build --file services/inference/Dockerfile --tag expert-inference:ci .
+          docker build --file expert/worker/Dockerfile.workspace --tag workspace-worker:ci .
       - name: Build Java and UI, verify the sample on the temporary runner
         run: python -B deploy/ops/release.py deploy --target demo --source . --live false
       - name: Stop temporary demo

@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 OPS = Path(__file__).resolve().parent
+COMPONENTS = ("gateway", "worker", "inference")
 PROFILES = ("qwen4", "qwen3.5:27b-q4_K_M")
 TAG = re.compile(r"[a-f0-9]{12}-[0-9]{1,20}")
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -45,7 +46,8 @@ def as_bool(text):
 def parse(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["plan", "deploy", "rollback", "stop"])
-    parser.add_argument("--target", choices=["demo", "production"], default="demo")
+    parser.add_argument("--target", choices=["demo", "production", "workspace"], default="demo")
+    parser.add_argument("--component", choices=("all", *COMPONENTS), default="all")
     parser.add_argument("--model", choices=PROFILES, default="qwen4")
     parser.add_argument("--source", type=Path)
     parser.add_argument("--live", type=as_bool, default=False)
@@ -63,7 +65,10 @@ def settings(args, tag):
     require(not (args.nli or args.gliner) or args.live, "Select live mode for NLP")
     require(not args.live or re.fullmatch("[a-f0-9]{64}", revision), "Set the trusted model fingerprint")
     require(args.target != "production" or os.getenv("MMA_DEMO_HOST"), "Set the public demo hostname")
-    persistent = as_bool(os.getenv("MMA_PERSISTENCE") or ("true" if args.target == "production" else "false"))
+    persistent = as_bool(os.getenv("MMA_PERSISTENCE") or ("true" if args.target != "demo" else "false"))
+    if args.target == "workspace":
+        require(persistent and args.live and args.model == "qwen4" and port == 8090
+                and not (args.gliner or args.nli), "Choose persistent live qwen4 without guest-only NLP for workspace")
     return dict(target=args.target, release=tag, live=args.live, persistent=persistent, model=args.model, revision=revision,
                 gliner=args.gliner, nli=args.nli, concurrency=args.concurrency, llm_port=port,
                 hostname=os.getenv("MMA_DEMO_HOST", "example.invalid") if args.target == "production" else "example.invalid",
@@ -135,7 +140,7 @@ def create_credentials(root, target):
     if not folder.exists():
         existing = run("docker", "volume", "ls", "--quiet", "--filter",
                        f"label=com.docker.compose.project=mma-expert-{target}", capture=True)
-        require(not any(line.endswith(("_db_data", "_redis_data", "_object_data")) for line in existing.splitlines()),
+        require(not any(line.endswith(("_db_data", "_redis_data", "_object_data", "_workspace_data")) for line in existing.splitlines()),
                 "Restore the original credentials before mounting existing volumes")
         staging = Path(tempfile.mkdtemp(dir=root))
         try:
@@ -146,9 +151,14 @@ def create_credentials(root, target):
             values["redis_config"] = ("bind 0.0.0.0\nprotected-mode yes\nappendonly yes\n"
                                       "maxmemory 256mb\nmaxmemory-policy noeviction\n"
                                       f"requirepass {values['redis_password']}\n")
-            port = 15432 if target == "production" else 15433
+            port = {"production": 15432, "demo": 15433, "workspace": 15434}[target]
             values["audit.env"] = ("MMA_AUDIT_DATABASE_URL=postgresql://mma_writer:"
                                    f"{values['db_writer']}@127.0.0.1:{port}/mma_audit\n")
+            if target == "workspace":
+                values.update(workspace_password=secrets.token_hex(24), workspace_key=secrets.token_hex(32),
+                              workspace_hmac=secrets.token_hex(32),
+                              workspace_db=f"postgresql://mma_writer:{values['db_writer']}@db:5432/mma_audit")
+                values["audit.env"] += "MMA_AUDIT_HMAC_KEY=" + values["workspace_hmac"] + "\n"
             for key, value in values.items():
                 path = staging / key
                 path.write_text(value)
@@ -160,6 +170,8 @@ def create_credentials(root, target):
                 shutil.rmtree(staging)
     require(folder.is_dir() and folder.stat().st_uid == os.getuid()
             and folder.stat().st_mode & 0o077 == 0, "Protect the credential directory")
+    if target == "workspace":
+        names += ("workspace_password", "workspace_key", "workspace_db", "workspace_hmac")
     for key in (*names, "s3_admin", "s3_access", "redis_config", "audit.env"):
         path = folder / key
         mode = 0o600 if key == "audit.env" else 0o444
@@ -175,6 +187,21 @@ def create_credentials(root, target):
             stream.write(secrets.token_hex(32))
         reader.chmod(0o444)
     validate_reader_key(reader)
+
+
+def provider_files(root):
+    folder = root / "credentials"
+    require(not folder.is_symlink(), "Invalid credential path")
+    enabled = []
+    for name in ("checko", "exa", "tavily"):
+        path = folder / ("provider_" + name)
+        if path.exists() or path.is_symlink():
+            require(not path.is_symlink() and path.is_file() and path.stat().st_uid == os.getuid()
+                    and path.stat().st_mode & 0o777 == 0o444 and 0 < path.stat().st_size <= 8192
+                    and re.fullmatch(rb"[!-~]+(?:\r?\n)?", path.read_bytes()),
+                    "Invalid provider credential: " + name)
+            enabled.append(name)
+    return enabled
 
 
 def play(book, **values):
@@ -209,7 +236,7 @@ def ensure_idle(directory):
         require(json.load(stream).get("busy") is False, "Wait for jobs to finish before release")
 
 
-def change(directory, target, infer):
+def change(directory, target, infer, component="all"):
     data = read_profile(directory)
     prepare_reader = data.get("persistent", False) and data.get("prepare_reader", False)
     if data.get("persistent"):
@@ -218,7 +245,7 @@ def change(directory, target, infer):
         require((directory / "prepare.sql").is_file(), "Restore the database reader setup script")
         validate_reader_key(directory.parent / "credentials/db_grafana")
     play("switch.yml", directory=str(directory), target=target, infer=infer and data["live"],
-         prepare_reader=prepare_reader,
+         component=component, prepare_reader=prepare_reader and component in ("all", "gateway"),
          **{k: data[k] for k in ("model", "live", "origin", "port")})
 
 
@@ -234,16 +261,29 @@ def record(root, active, previous):
     temporary.replace(root / "state.json")
 
 
+def scope(candidate, active):
+    if active:
+        for new, old in ((candidate, active), (active, candidate)):
+            path = new / "component.json"
+            if path.exists():
+                update = json.loads(path.read_text())
+                require(update["name"] in COMPONENTS, "Unknown component")
+                if update["parent"] == old.name:
+                    return update["name"]
+    return "all"
+
+
 def switch(root, candidate, active, target, infer=True):
+    component = scope(candidate, active)
     if active:
         ensure_idle(active)
     try:
-        change(candidate, target, infer)
+        change(candidate, target, infer, component)
         record(root, candidate, active)
     except (Exception, KeyboardInterrupt):
         print("Activation failed. Restoring the previous state.", flush=True)
         if active:
-            change(active, target, False)
+            change(active, target, False, component)
         else:
             stop(candidate, target)
         raise
@@ -260,6 +300,33 @@ def versions(root):
     return output
 
 
+def component_plan(active, component, target, tag, sha):
+    require(active and (active / "sources.json").is_file(), "Deploy all services first")
+    profile = read_profile(active)
+    spec = json.loads((active / "profile.tfvars.json").read_text())
+    stack = json.loads((active / "compose.json").read_text())
+    sources = json.loads((active / "sources.json").read_text())
+    require(spec["target"] == target and stack["name"] == "mma-expert-" + target, "Wrong release target")
+    require(component in COMPONENTS and component in sources and component in stack["services"],
+            "Component not enabled in the active release")
+    for name in COMPONENTS:
+        if name in stack["services"]:
+            image = stack["services"][name]["image"]
+            require(re.fullmatch(rf"mma-expert-{name}:[0-9a-f]{{12}}-[0-9]{{1,20}}", image)
+                    and re.fullmatch(r"[a-f0-9]{40}", sources[name])
+                    and image.split(":")[1][:12] == sources[name][:12], "Component metadata mismatch")
+    sources[component] = sha
+    stack["services"][component]["image"] = f"mma-expert-{component}:{tag}"
+    print("Replace", component, "on", target, "keeping current settings and model", profile["model"], flush=True)
+    return {
+        "release.json": dict(profile, release=tag),
+        "profile.tfvars.json": spec,
+        "compose.json": stack,
+        "sources.json": sources,
+        "component.json": {"name": component, "parent": active.name},
+    }
+
+
 def build(args, root):
     require(args.source is not None, "Select an application checkout")
     source = args.source.resolve()
@@ -269,26 +336,50 @@ def build(args, root):
     require(not run("git", "status", "--porcelain", "--untracked-files=normal", cwd=source, capture=True),
             "Use a clean checkout")
     tag = sha[:12] + "-" + str(time.time_ns())
-    spec = settings(args, tag)
+    partial = args.component != "all"
+    if partial:
+        active, _ = versions(root)
+        files = component_plan(active, args.component, args.target, tag, sha)
+        spec = files["profile.tfvars.json"]
+    else:
+        spec = settings(args, tag)
+    if args.target == "workspace":
+        providers = provider_files(root)
+        if partial:
+            require(spec.get("providers_enabled", []) == providers, "Deploy all after changing providers")
+        spec["providers_enabled"] = providers
     if args.action == "plan":
+        if partial:
+            return
         with tempfile.TemporaryDirectory() as working:
             render(Path(working), spec, False)
         return
     folder = root / tag
     folder.mkdir(mode=0o700)
-    render(folder, spec, True)
+    if partial:
+        for name, value in files.items():
+            (folder / name).write_text(json.dumps(value))
+        for pattern in ("*.conf", "*.sql"):
+            for path in active.glob(pattern):
+                shutil.copy(path, folder / path.name)
+        shutil.copyfile(OPS / "smoke.py", folder / "smoke.py")
+    else:
+        render(folder, spec, True)
+        sources = {key: sha for key in COMPONENTS if spec["live"] or key == "gateway"}
+        (folder / "sources.json").write_text(json.dumps(sources))
     (folder / "commit").write_text(sha)
     for part in ("gliner", "nli"):
-        if spec[part]:
+        if args.component in ("all", "inference") and spec[part]:
             require((Path(spec["weights"]) / part / "model.safetensors").is_file(), "Missing weights for " + part)
     if spec["persistent"]:
         create_credentials(root, args.target)
     play("build.yml", source=str(source), directory=str(folder), tag=tag, target=args.target, persistent=spec["persistent"],
-         live=args.live, nlp=args.gliner or args.nli)
+         component=args.component, live=spec["live"], nlp=spec["gliner"] or spec["nli"])
     return folder
 
 
 def release(args):
+    require(args.action in ("plan", "deploy") or args.component == "all", "Stop and rollback use release history")
     os.umask(0o077)
     base = Path(os.getenv("MMA_RELEASE_HOME", str(Path.home() / ".local/share/mma-expert"))).expanduser().resolve()
     root = base / args.target

@@ -105,5 +105,7 @@ class GatewayTest {
         http.perform(get("/api/demo/documents/5").cookie(guest)).andExpect(status().isNotFound());
         http.perform(get("/demo/1.pdf").cookie(guest)).andExpect(status().isNotFound());
         http.perform(get("/api/v1/pitchdeck/projects").cookie(guest)).andExpect(status().isNotFound());
+        http.perform(get("/api/v2/research").cookie(guest)).andExpect(status().isNotFound());
+        http.perform(get("/assets/workspace-probe.js").cookie(guest)).andExpect(status().isNotFound());
     }
 }

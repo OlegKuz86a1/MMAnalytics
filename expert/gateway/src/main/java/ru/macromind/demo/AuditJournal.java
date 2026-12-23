@@ -96,6 +96,23 @@ class AuditJournal {
         }
     }
 
+    void workspace(Trace trace, String operation, boolean authenticated, int code, Instant at, long duration) {
+        if (db == null) {
+            return;
+        }
+        String status = code == 401 || code == 403 ? "denied" : code >= 400 ? "failure" : "success";
+        try {
+            db.update("""
+                    INSERT INTO audit_events (occurred_at,service,request_id,authenticated,source_ip,event_type,
+                        operation,status,http_status,error_code,duration_ms)
+                    VALUES (?,'gateway',?,?,?::inet,'workspace.request',?,?,?,?,?)
+                    """, Timestamp.from(at), trace.request(), authenticated, trace.network(), operation, status,
+                    code, code >= 400 ? "HTTP_" + code : null, duration);
+        } catch (RuntimeException e) {
+            log.error("audit_write_failure type=workspace.request request={} error={}", trace.request(), e.getClass().getSimpleName());
+        }
+    }
+
     void timings(HttpHeaders headers, boolean preparation) {
         if (db == null) {
             return;
