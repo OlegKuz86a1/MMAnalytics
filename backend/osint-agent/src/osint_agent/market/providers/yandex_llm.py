@@ -17,6 +17,7 @@ from typing import Any
 
 import httpx
 
+from osint_agent import event_log
 from osint_agent.editorial import for_reader
 
 DEFAULT_ENDPOINT = "https://llm.api.cloud.yandex.net/v1/chat/completions"
@@ -138,7 +139,10 @@ class YandexStudioLLM:
         if self._client is None:
             self._client = httpx.AsyncClient(timeout=httpx.Timeout(s.timeout_s))
         try:
-            r = await self._client.post(s.endpoint, headers=s.headers, json=body)
+            r = await event_log.model_post(
+                self._client, s.endpoint, operation="market.yandex",
+                model=s.model_uri.rsplit("/", 1)[-1], headers=s.headers, json=body,
+            )
         except httpx.TimeoutException:
             return LLMResult(text="", ok=False, error="Модель не ответила вовремя", error_code="timeout", model=s.model_uri)
         except httpx.RequestError:

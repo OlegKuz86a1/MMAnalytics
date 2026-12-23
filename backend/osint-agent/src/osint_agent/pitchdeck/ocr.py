@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+from contextlib import nullcontext
 from pathlib import Path
 
 
@@ -18,27 +19,34 @@ def recognize(png: bytes, *, layout=6, english=False) -> str:
         "TESSDATA_PREFIX": str(Path(root) / "usr/share/tesseract-ocr/5/tessdata"),
     }
     try:
-        result = subprocess.run(
-            [
-                "/usr/bin/prlimit",
-                "--cpu=12",
-                "--as=805306368",
-                "--",
-                str(binary),
-                "stdin",
-                "stdout",
-                "-l",
-                "eng" if english else "rus+eng",
-                "--psm",
-                str(layout),
-            ],
-            input=png,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=env,
-            timeout=16,
-            check=True,
-        )
+        from osint_agent import event_log
+    except ImportError:
+        measure = nullcontext()
+    else:
+        measure = event_log.observe("model.call", "ocr.recognize", model="tesseract")
+    try:
+        with measure:
+            result = subprocess.run(
+                [
+                    "/usr/bin/prlimit",
+                    "--cpu=12",
+                    "--as=805306368",
+                    "--",
+                    str(binary),
+                    "stdin",
+                    "stdout",
+                    "-l",
+                    "eng" if english else "rus+eng",
+                    "--psm",
+                    str(layout),
+                ],
+                input=png,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=env,
+                timeout=16,
+                check=True,
+            )
         return result.stdout[:100000].decode("utf-8", "replace").strip()
     except (OSError, subprocess.SubprocessError):
         return ""

@@ -676,7 +676,10 @@ async def auto_analysis(body: AutoAnalysisIn) -> dict[str, Any]:
     repo = get_repo()
     from osint_agent.market.research_errors import ResearchDependencyError
     inn = (body.company or {}).get("inn")
+    from osint_agent import event_log
+
     job = repo.create_job(kind="auto_analysis", legal_entity_inn=inn, owner_token=body.request_key)
+    event_log.bind_project(job["id"])
     try:
         from osint_agent.market.universal_analysis import run_company_market_check
 

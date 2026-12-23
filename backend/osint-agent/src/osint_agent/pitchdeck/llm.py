@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+from functools import wraps
 from typing import Any
 from urllib.parse import urlparse
 
@@ -42,6 +43,21 @@ def salvage_truncated(content: str) -> dict[str, Any] | None:
     return None
 
 
+def _timed(function):
+    @wraps(function)
+    async def wrapped(self, *args, **kwargs):
+        from osint_agent import event_log
+
+        with event_log.observe("model.call", "deck.chat", model=self.model) as call:
+            try:
+                return await function(self, *args, **kwargs)
+            except LocalLLMError as exc:
+                call.fail(exc.code)
+                raise
+
+    return wrapped
+
+
 class OllamaClient:
     def __init__(
         self,
@@ -72,6 +88,7 @@ class OllamaClient:
         names = [m.get("name", "") for m in response.json().get("models", [])]
         return {"available": True, "model": self.model, "model_installed": self.model in names}
 
+    @_timed
     async def chat_json(
         self,
         prompt: str,
@@ -136,6 +153,7 @@ class LocalTextClient(OllamaClient):
         except (ValueError, TypeError, KeyError, httpx.HTTPError) as exc:
             raise LocalLLMError("llm_unavailable", "Локальный сервер моделей недоступен.") from exc
 
+    @_timed
     async def chat_json(self, prompt, *, schema, image=None, max_tokens=1500):
         if image is not None:
             raise LocalLLMError("unsupported_image", "Для этого профиля нужен текст слайда.")

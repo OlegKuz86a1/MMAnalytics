@@ -9,6 +9,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from osint_agent import event_log
 from osint_agent.knowledge.access import Principal, current_principal
 from osint_agent.knowledge.bridge import KnowledgeBridge
 from osint_agent.knowledge.documents import ObjectStore
@@ -143,6 +144,11 @@ async def ingest(body: IngestIn, principal: Principal = Depends(current_principa
         mime_type=body.mime_type,
         workspace_id=ws,
     )
+    if res.document_id:
+        event_log.document("document.upload", "knowledge.ingest", uid=res.document_id,
+                           content=body.text.encode("utf-8"), name="content.txt")
+    else:
+        event_log.emit("document.upload", "knowledge.ingest", "failure", error_code="ingest_failed")
     status_row = get_repo().get_document_index_status(res.document_id) if res.document_id else None
     return {
         "document_id": res.document_id,
@@ -168,14 +174,16 @@ async def search(body: SearchIn, principal: Principal = Depends(current_principa
 
         from osint_agent.knowledge.embeddings import query_vector
 
-        r = httpx.post(
-            f"{base}/internal/embeddings",
-            json={"input_type": "query", "texts": [q]},
-            timeout=30.0,
-        )
-        if r.status_code >= 400:
-            return []
-        return query_vector(r.json())
+        with event_log.observe("model.call", "knowledge.search", model="embeddings") as span:
+            r = httpx.post(
+                f"{base}/internal/embeddings",
+                json={"input_type": "query", "texts": [q]},
+                timeout=30.0,
+            )
+            span.response(r)
+            if r.status_code >= 400:
+                return []
+            return query_vector(r.json())
 
     if body.mode in ("vector", "hybrid"):
         embed_fn = _embed

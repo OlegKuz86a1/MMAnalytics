@@ -12,6 +12,7 @@ import httpx
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 
+from osint_agent import event_log
 from osint_agent.config import settings
 from osint_agent.pitchdeck import automatic as auto
 from osint_agent.pitchdeck import identity_review, workflow
@@ -52,6 +53,7 @@ def build_client() -> OllamaClient:
     )
 
 
+@event_log.tracked("stage.check", "deck.extract")
 async def run_analysis(
     analysis_id: str, repository: PitchDeckRepository, client: OllamaClient, raws=None
 ) -> None:
@@ -59,6 +61,7 @@ async def run_analysis(
         path = repository.deck_path(analysis_id)
         record = repository.get(analysis_id)
         if path is None or record is None:
+            event_log.cancelled()
             await client.aclose()
             return
         try:
@@ -89,11 +92,14 @@ async def run_analysis(
 
                 continue_report(repository, analysis_id)
         except DeckReadError as exc:
+            event_log.failed("unreadable_deck")
             repository.set_failed(analysis_id, "unreadable_deck", str(exc))
         except LocalLLMError as exc:
+            event_log.failed(exc.code)
             repository.set_failed(analysis_id, exc.code, exc.message)
         except Exception as exc:  # noqa: BLE001 - a job must always reach a final status
             logger.error("pitchdeck_failed", analysis_id=analysis_id, error=type(exc).__name__)
+            event_log.failed(exc)
             repository.set_failed(analysis_id, "internal_error", "Внутренняя ошибка обработки")
         finally:
             await client.aclose()
@@ -156,6 +162,8 @@ async def create_analysis(file: UploadFile = File(...)) -> dict[str, Any]:
     repository = get_repository()
     filename = Path(file.filename or "deck").name[:200]
     analysis_id = repository.create(filename, suffix, content)
+    event_log.bind_project(analysis_id)
+    event_log.document("document.upload", "deck.create", content=content, name=filename)
     task = asyncio.create_task(run_analysis(analysis_id, repository, client))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
@@ -220,6 +228,7 @@ def auto_enabled():
 def schedule_check(repo, aid):
     if aid in _verifying:
         return
+    event_log.bind_project(aid)
     _verifying.add(aid)
     task = asyncio.create_task(run_check(repo, aid))
     _tasks.add(task)
@@ -246,12 +255,14 @@ def resume_reports():
             logger.warning("report_resume_failed")
 
 
+@event_log.tracked("stage.check", "company.verify", project_arg=1)
 async def run_check(repo, aid):
     client = None
     try:
         async with _check_gate:
             rec = repo.get(aid)
             if not rec or not rec["result"]:
+                event_log.cancelled()
                 return
             repo.job(aid, "checking", "Сверяем юрлицо, сайт, рынок и финансовые показатели.")
             report = rec["result"]
@@ -270,6 +281,7 @@ async def run_check(repo, aid):
             result = await orchestrator.identify(folder, report, v.credentials(), client, review, auto.automatic)
             current = repo.get(aid)
             if not current or current["updated_at"] != rec["updated_at"]:
+                event_log.cancelled()
                 return
             evidence = result.pop("identity_review", None)
             v.retain_sources(old, result)
@@ -278,6 +290,7 @@ async def run_check(repo, aid):
                 or v.lost_sources(old, result)
                 or any(old.get(k) and not result.get(k) for k in ("years", "reviewed"))
             ):
+                event_log.failed("manual_review_required")
                 repo.job(
                     aid,
                     "review",
@@ -288,13 +301,19 @@ async def run_check(repo, aid):
             identity_review.save(folder, evidence)
             (folder / "comparison-error.json").unlink(missing_ok=True)
             repo.job(aid, "partial" if result["alerts"] else "complete")
+            if result["alerts"]:
+                event_log.emit("stage.check", "company.partial", "success")
     except auto.UnresolvedError as exc:
         current = repo.get(aid)
         if current and current["updated_at"] == rec["updated_at"]:
+            event_log.failed(exc)
             if not old:
                 identity_review.save(folder, getattr(exc, "evidence", None))
             repo.job(aid, "review", str(exc))
+        else:
+            event_log.cancelled()
     except Exception as exc:
+        event_log.failed(exc)
         logger.warning("auto_check_failed", reason=type(exc).__name__)
         repo.job(aid, "failed", "Внешняя сверка прервана. Отчёт по слайдам сохранён.")
     finally:
@@ -333,6 +352,7 @@ async def verify_analysis(analysis_id: str, profile: v.PublicProfile, request: R
 
     aid = _valid_id(analysis_id)
     repo = get_repository()
+    event_log.bind_project(aid)
     record = await get_analysis(aid)
     report = record["result"]
     if not report or record["status"] != "done":

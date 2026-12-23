@@ -11,7 +11,8 @@ from typing import Any
 
 import httpx
 
-from osint_agent.market.providers.yandex_llm import LLMResult, LLMError
+from osint_agent import event_log
+from osint_agent.market.providers.yandex_llm import LLMError, LLMResult
 
 
 class LocalLLMSettings:
@@ -115,7 +116,10 @@ class LocalLLM:
         if self._client is None:
             self._client = httpx.AsyncClient(timeout=httpx.Timeout(s.timeout_s))
         try:
-            r = await self._client.post(s.endpoint, headers=s.headers, json=body)
+            r = await event_log.model_post(
+                self._client, s.endpoint, operation="market.local",
+                model=s.model, headers=s.headers, json=body,
+            )
         except httpx.TimeoutException:
             return LLMResult(text="", ok=False, error="Модель не ответила вовремя", error_code="timeout", model=s.model)
         except httpx.RequestError:
@@ -140,7 +144,10 @@ class LocalLLM:
                     if 0 < n_prompt < n_ctx:
                         body["max_tokens"] = max(256, n_ctx - n_prompt - 16)
                         try:
-                            r = await self._client.post(s.endpoint, headers=s.headers, json=body)
+                            r = await event_log.model_post(
+                                self._client, s.endpoint, operation="market.local",
+                                model=s.model, headers=s.headers, json=body,
+                            )
                             if r.status_code < 400:
                                 return self._parse_completion(r, s)
                         except Exception:

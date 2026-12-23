@@ -81,8 +81,11 @@ class EmbeddingClient:
             )
         c = await self._http()
         try:
-            r = await c.post(
-                f"{self.base_url}/internal/embeddings",
+            from osint_agent import event_log
+
+            r = await event_log.model_post(
+                c, f"{self.base_url}/internal/embeddings",
+                operation="knowledge.embed", model="embeddings",
                 json={"input_type": input_type, "texts": texts},
             )
         except httpx.TimeoutException:

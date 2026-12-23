@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from fastapi import Header, HTTPException
 
+from osint_agent import event_log
 from osint_agent.config import settings
 from osint_agent.knowledge.rights import (
     PUBLIC_WORKSPACE,
@@ -139,4 +140,6 @@ async def current_principal(
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
     x_workspace_token: str | None = Header(default=None, alias="X-Workspace-Token"),
 ) -> Principal:
-    return resolve_principal(authorization, x_api_key, x_workspace_token)
+    principal = resolve_principal(authorization, x_api_key, x_workspace_token)
+    event_log.authenticated(principal.name)
+    return principal

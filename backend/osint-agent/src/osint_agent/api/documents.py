@@ -11,6 +11,8 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+from osint_agent import event_log
+
 from ..pitchdeck import (
     checkpoints,
     company_knowledge,
@@ -108,6 +110,7 @@ async def create(files: Files, request: Request):
                 d.save_extras(repo.folder(aid), docs, data[1:])
             if not getattr(request.app.state, "standalone_registry", False):
                 workflow.request_report(repo.folder(aid))
+            event_log.bind_project(aid)
             task = asyncio.create_task(api.run_analysis(aid, repo, client, raw))
             api._tasks.add(task)
             task.add_done_callback(api._tasks.discard)
@@ -118,7 +121,14 @@ async def create(files: Files, request: Request):
             if isinstance(exc, LocalLLMError):
                 raise HTTPException(503, exc.message) from exc
             raise
+        log_uploads(docs)
         return dict(id=aid, status="queued")
+
+
+def log_uploads(docs):
+    for doc in docs:
+        event_log.document("document.upload", "project.attach", sha=doc.get("sha"),
+                           size=doc.get("size"), name=doc.get("name"))
 
 
 def analyst_report(report):
@@ -231,11 +241,13 @@ async def select_recipient(key: str, choice: IdentitySelection):
         if (not summary or summary.get("finance_only")
                 or not p.matches_snapshot(summary, docs, rec.get("verification"))):
             raise HTTPException(409, "Изменились материалы проекта. Обновите отчёт.")
+        event_log.bind_project(key)
         try:
-            return await identity_review.decide(
-                folder, rec["result"], rec.get("verification"), summary,
-                choice.revision, choice.inn, api.v.credentials()["CHECKO_API_KEY"],
-            )
+            with event_log.observe("stage.check", "company.recipient"):
+                return await identity_review.decide(
+                    folder, rec["result"], rec.get("verification"), summary,
+                    choice.revision, choice.inn, api.v.credentials()["CHECKO_API_KEY"],
+                )
         except (ValueError, KeyError, httpx.HTTPError):
             raise HTTPException(
                 409, "Выбор не сохранён. Обновите отчёт и проверьте реквизиты в Чеко."
@@ -260,6 +272,9 @@ def original_path(folder, doc, number):
 async def original(key: str, number: int, sha: str | None = None):
     _, folder, docs = await context(key)
     doc = attachment(docs, number, sha)
+    event_log.bind_project(key)
+    event_log.document("document.read", "project.original", sha=doc.get("sha"),
+                       size=doc.get("size"), name=doc.get("name"))
     return FileResponse(
         original_path(folder, doc, number),
         filename=doc["name"],
@@ -283,13 +298,24 @@ async def preview_upload(files: Files):
         raise HTTPException(415, "Выберите один файл Word, Excel или PowerPoint.")
     async with _upload:
         docs, _, _ = await incoming(files, [])
-        return text_preview(docs[0])
+        doc = docs[0]
+        event_log.document(
+            "document.upload", "project.preview.temporary", sha=doc["sha"],
+            size=doc["size"], name=doc["name"],
+        )
+        return text_preview(doc)
 
 
 @router.get("/{key}/files/{number}/preview")
 async def preview_saved(key: str, number: int, sha: str):
     _, _, docs = await context(key)
-    return text_preview(attachment(docs, number, sha))
+    doc = attachment(docs, number, sha)
+    event_log.bind_project(key)
+    event_log.document(
+        "document.read", "project.preview", sha=doc["sha"],
+        size=doc["size"], name=doc["name"],
+    )
+    return text_preview(doc)
 
 
 def _needs_deck_analysis(rec, folder):
@@ -346,9 +372,11 @@ async def _add_finance(key, folder, report, docs, client):
             json.dumps(block, allow_nan=False)
             report["finance"] = block
     except Exception as exc:
+        event_log.emit("stage.check", "project.finance", "failure", error_code=type(exc).__name__)
         api.logger.warning("project_finance_failed", reason=type(exc).__name__)
 
 
+@event_log.tracked("report.generate", "project.summary")
 async def generate(key, rec, folder, docs):
     client = None
     try:
@@ -358,14 +386,19 @@ async def generate(key, rec, folder, docs):
             client = local()
             if _needs_deck_analysis(rec, folder):
                 if await _complete_deck(key, rec, client):
+                    event_log.cancelled()
                     return
                 rec, folder, docs = await context(key)
             def notify(label):
                 busy[key] = label
 
+            for doc in docs:
+                event_log.document("document.read", "project.summary.input", sha=doc.get("sha"),
+                                   size=doc.get("size"), name=doc.get("name"))
             async with orchestrator.session(folder, rec, docs, client, notify) as (job, progress):
                 report = await orchestrator.core(rec, folder, docs, client, progress)
                 if not folder.exists():
+                    event_log.cancelled()
                     return
                 progress("Проверяем инвестиционные тезисы по документам")
                 await investment.prepare(folder, report, docs, client)
@@ -398,15 +431,20 @@ async def generate(key, rec, folder, docs):
                     await asyncio.to_thread(orchestrator.publish, job, folder, report, knowledge,
                                             check=unchanged)
                     workflow.finish(folder)
+                else:
+                    event_log.cancelled()
     except orchestrator.IncompleteResearch:
+        event_log.failed("incomplete_research")
         if folder.exists():
             d.store(folder / "project-error.json",
                     "Сверка разделов прервалась. Запустите подготовку отчёта ещё раз. "
                     "Готовые этапы сохранены.")
             workflow.finish(folder)
     except checkpoints.Superseded:
+        event_log.cancelled()
         api.logger.warning("report_inputs_changed")
     except Exception as exc:
+        event_log.failed(exc)
         api.logger.warning("project_form_failed", reason=type(exc).__name__)
         if folder.exists():
             d.store(
@@ -425,6 +463,8 @@ def start(key, rec, folder, docs):
         raise HTTPException(409, "Дождитесь окончания обработки проекта.")
     workflow.request_report(folder)
     busy[key] = "Отчёт в очереди"
+    event_log.bind_project(key)
+    event_log.emit("report.generate", "project.summary", "queued")
     task = asyncio.create_task(generate(key, rec, folder, docs))
     api._tasks.add(task)
     task.add_done_callback(api._tasks.discard)
@@ -461,6 +501,8 @@ async def attach(key: str, files: Files):
             rec, folder, existing = await context(key)
             docs, data, _ = await incoming(files, existing)
             d.save_extras(folder, docs, data)
+            event_log.bind_project(key)
+            log_uploads(docs[len(existing):])
         refresh = (folder / "summary.json").exists()
         if refresh:
             start(key, rec, folder, docs)
@@ -497,6 +539,7 @@ async def report(key: str):
     return dict(state=busy[key])
 
 
+@event_log.tracked("stage.check", "competitors.compare")
 async def compare_again(key, repo, folder, version, original):
     client = None
     try:
@@ -517,6 +560,7 @@ async def compare_again(key, repo, folder, version, original):
         api.v.write_bound(folder, updated)
         repo.job(key, "partial" if updated["alerts"] else "complete")
     except Exception as exc:
+        event_log.failed(exc)
         api.logger.warning("comparison_retry_failed", reason=type(exc).__name__)
         if folder.is_dir():
             d.store(
@@ -555,6 +599,7 @@ async def comparison(key: str, version: int):
     return dict(id=key, state=busy[key])
 
 
+@event_log.tracked("stage.check", "suppliers.review")
 async def review_suppliers(key, rec, folder, original, docs=None):
     client = None
     try:
@@ -590,6 +635,7 @@ async def review_suppliers(key, rec, folder, original, docs=None):
         await asyncio.to_thread(company_knowledge.save_update, folder, current, docs, p.diligence.refresh(original, updated))
         (folder / "comparison-error.json").unlink(missing_ok=True)
     except Exception as exc:
+        event_log.failed(exc)
         api.logger.warning("supplier_review_failed", reason=type(exc).__name__)
         if folder.is_dir():
             d.store(folder / "comparison-error.json",

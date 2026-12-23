@@ -14,6 +14,7 @@ import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
+from osint_agent import event_log
 from osint_agent.research import independent
 from osint_agent.research import russian as ru
 from osint_agent.research.service import credentials, register_tool, root, run, save, topics
@@ -111,6 +112,7 @@ def resolve_product(key):
     raise HTTPException(422, "Продукт отсутствует в этой версии.")
 
 
+@event_log.tracked("report.generate", "research.public", project_arg=2)
 async def worker(key, topic, rid, products=None, approved=None):
     job = jobs[rid]
     try:
@@ -165,14 +167,17 @@ async def worker(key, topic, rid, products=None, approved=None):
         job.update(state="cancelled")
         raise
     except ru.IdentityError as exc:
+        event_log.failed(exc)
         job.update(state="error", stage="failed", message=str(exc))
-    except (httpx.HTTPError, TimeoutError, asyncio.TimeoutError):
+    except (httpx.HTTPError, TimeoutError, asyncio.TimeoutError) as exc:
+        event_log.failed(exc)
         job.update(
             state="error",
             stage="failed",
             message="Нет ответа от источника. Прежние версии сохранены.",
         )
-    except Exception:
+    except Exception as exc:
+        event_log.failed(exc)
         job.update(state="error", stage="failed")
 
 
@@ -284,6 +289,8 @@ def schedule(rid, requested_key, topic, product=None, products=None, approved=No
     if sum(v["day"] == date.today() for v in jobs.values()) >= 10:
         raise HTTPException(429, "Лимит запусков процесса на сегодня")
     jobs[rid] = dict(key=requested_key, state="running", stage="queue", day=date.today())
+    event_log.bind_project(rid)
+    event_log.emit("report.generate", "research.public", "queued")
     task = asyncio.create_task(worker(requested_key, topic, rid, products, approved), name=rid)
     tasks.add(task)
     task.add_done_callback(tasks.discard)
