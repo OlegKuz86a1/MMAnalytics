@@ -7,12 +7,14 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from time import monotonic
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 
 from .analysis import analyze, load_documents, policy_version
 from .research import GLINER_SHA, NLI_SHA, LocalResearch
+from .telemetry import collect, encode, measure
 
 LOG = logging.getLogger("uvicorn.error")
 ALLOWED_MODELS = {"qwen4", "qwen3.5:27b-q4_K_M"}
@@ -90,13 +92,18 @@ class Engine:
             transport=transport,
         )
         self.slots = asyncio.Semaphore(settings.concurrency)
+        self.prepared = False
 
     def prepare(self):
         self.documents = load_documents()
-        research = LocalResearch(self.settings.gliner, self.settings.nli)
+        with measure("models.load"):
+            research = LocalResearch(self.settings.gliner, self.settings.nli)
         self.entities, self.labels = research.prepare(self.documents)
+        self.prepared = True
 
     async def ready(self):
+        if not self.prepared:
+            return False
         try:
             reply = await self.client.get(
                 "tags" if self.settings.use_ollama else "models", timeout=4
@@ -160,8 +167,9 @@ class Engine:
         if self.slots.locked():
             raise HTTPException(429, "Расчёт уже выполняется.")
         async with self.slots:
-            if not await self.ready():
-                raise HTTPException(503, "Модель недоступна.")
+            with measure("model.ready"):
+                if not await self.ready():
+                    raise HTTPException(503, "Модель недоступна.")
             start = monotonic()
             try:
                 versions = await asyncio.wait_for(
@@ -199,8 +207,17 @@ def create_app(settings=None, transport=None):
     async def lifespan(api):
         engine = Engine(settings or Settings.from_env(), transport)
         try:
-            await asyncio.to_thread(engine.prepare)
+            with collect(engine.settings.model) as events:
+                try:
+                    with measure("prepare"):
+                        await asyncio.to_thread(engine.prepare)
+                except (OSError, ImportError, ValueError, LookupError, TypeError, RuntimeError, AttributeError):
+                    LOG.error("preparation_failed cause=%s", events[0]["error_code"])
             api.state.engine = engine
+            api.state.preparation = {
+                "X-MMA-Preparation": encode(events),
+                "X-MMA-Instance": str(uuid4()),
+            }
             yield
         finally:
             await engine.client.aclose()
@@ -212,13 +229,27 @@ def create_app(settings=None, transport=None):
         return {"ok": True}
 
     @api.get("/health")
-    async def health():
+    async def health(response: Response):
+        response.headers.update(api.state.preparation)
         engine = api.state.engine
         return {"ready": await engine.ready(), "model": engine.settings.model}
 
     @api.post("/analyze")
-    async def run():
-        return await api.state.engine.report()
+    async def run(response: Response):
+        engine = api.state.engine
+        with collect(engine.settings.model) as events:
+            try:
+                with measure("analysis"):
+                    report = await engine.report()
+            except HTTPException as exc:
+                exc.headers = {"X-MMA-Timings": encode(events)}
+                raise
+            except (OSError, ValueError, LookupError, TypeError, RuntimeError, AttributeError):
+                raise HTTPException(
+                    500, "Ошибка расчёта.", headers={"X-MMA-Timings": encode(events)}
+                ) from None
+        response.headers["X-MMA-Timings"] = encode(events)
+        return report
 
     return api
 

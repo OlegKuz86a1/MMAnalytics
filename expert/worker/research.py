@@ -5,6 +5,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .telemetry import measure
+
 os.environ.update(
     HF_HUB_OFFLINE="1",
     TRANSFORMERS_OFFLINE="1",
@@ -52,7 +54,8 @@ def candidates(source, text):
 
 
 class LocalResearch:
-    def __init__(self, gliner=False, nli=False, root=Path("/models")):
+    def __init__(self, gliner=False, nli=False, root=None):
+        root = root or Path(os.getenv("DEMO_WEIGHTS_DIR", "/models"))
         self.gliner = self.classifier = self.tokenizer = None
         if not (gliner or nli):
             return
@@ -80,7 +83,7 @@ class LocalResearch:
                 .eval()
             )
 
-    def entities(self, text):
+    def entities(self, text, source=None):
         if self.gliner is None:
             return {}
         schema = self.gliner.create_schema().entities(
@@ -90,9 +93,10 @@ class LocalResearch:
                 "contract": "Номер договора, к которому относится поставка",
             }
         )
-        result = self.gliner.extract(
-            text, schema, threshold=0.5, max_len=4096, include_confidence=True, include_spans=True
-        )
+        with measure("extract.entities", event_type="model.call", model="gliner2.5-multi-v1", source=source):
+            result = self.gliner.extract(
+                text, schema, threshold=0.5, max_len=4096, include_confidence=True, include_spans=True
+            )
         output = {}
         for label, rows in result["entities"].items():
             for row in rows:
@@ -117,15 +121,18 @@ class LocalResearch:
         )
         if encoded["input_ids"].shape[-1] > 512:
             return None
-        with torch.inference_mode():
-            probability = float(self.classifier(**encoded).logits.softmax(-1)[0, 0])
-        return decision(probability)
+        with measure(
+            "classify.status", event_type="model.call", model="mdeberta-v3-base-finetuned", source=candidate.source
+        ):
+            with torch.inference_mode():
+                probability = float(self.classifier(**encoded).logits.softmax(-1)[0, 0])
+            return decision(probability)
 
     def prepare(self, documents):
         entities = {}
         labels = {}
         for source, text in documents.items():
-            found = self.entities(text)
+            found = self.entities(text, source)
             if found:
                 entities[source] = found
             if self.classifier is not None:

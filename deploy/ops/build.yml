@@ -31,3 +31,13 @@
         argv: [docker, compose, -f, "{{ directory }}/compose.json", pull, model, loopback]
       when: live
       changed_when: true
+    - name: Fetch database and cache images
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ directory }}/compose.json", pull, db, redis]
+      when: persistent
+      changed_when: true
+    - name: Build storage service and scoped account provisioner
+      ansible.builtin.command:
+        argv: [docker, build, --pull, --tag, "mma-expert-storage:{{ tag }}", "{{ playbook_dir }}/storage"]
+      when: persistent
+      changed_when: true

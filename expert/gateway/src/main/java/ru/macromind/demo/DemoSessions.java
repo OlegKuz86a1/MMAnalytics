@@ -11,6 +11,7 @@ import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
@@ -19,6 +20,8 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -38,9 +41,17 @@ class DemoSessions {
     private final Quota starts;
     private final Quota runs;
     private int outstanding;
+    private AuditJournal journal;
+    private SessionCache cache;
+    private ReportVault vault;
 
     private static final class Guest {
         final Instant expiresAt;
+        UUID id = UUID.randomUUID();
+        UUID run;
+        Trace trace;
+        Instant queued;
+        long started;
         String status = "idle";
         AnalysisReport report;
         Runnable pending;
@@ -95,15 +106,75 @@ class DemoSessions {
                 0, TimeUnit.SECONDS, queue, Thread.ofPlatform().name("demo-analysis-", 1).factory());
     }
 
+    @Autowired
+    DemoSessions(Clock clock, DemoSettings settings, LocalWorker worker, AuditJournal journal,
+                 ObjectProvider<SessionCache> cache, ObjectProvider<ReportVault> vault) {
+        this(clock, settings, worker);
+        this.journal = journal;
+        this.cache = cache.getIfAvailable();
+        this.vault = vault.getIfAvailable();
+    }
+
+    boolean storageReady() {
+        return cache == null || cache.ready() && vault.ready();
+    }
+
+    private void save(String token, Guest guest) {
+        if (cache != null) {
+            cache.save(token, new SessionCache.State(guest.id, guest.expiresAt, guest.status, guest.run), clock.instant());
+        }
+    }
+
+    private Guest restore(String token) {
+        var state = cache.load(token);
+        if (state == null || !state.expiresAt().isAfter(clock.instant())) {
+            return null;
+        }
+        Guest guest = new Guest(state.expiresAt());
+        guest.id = state.id();
+        guest.run = state.runId();
+        guest.status = state.status();
+        if ("done".equals(guest.status)) {
+            try {
+                guest.report = vault.load(guest.id, guest.run);
+            } catch (IOException e) {
+                throw new ResponseStatusException(SERVICE_UNAVAILABLE, "Не удалось открыть сохранённый анализ.");
+            }
+        } else if (Set.of("running", "queued").contains(guest.status)) {
+            guest.status = "failed";
+            save(token, guest);
+            var prior = new Trace(guest.id, Trace.current().request(), guest.run, null);
+            journal.event(prior, "report.generate", "D17.verify", "failure", "PROCESS_RESTART",
+                    clock.instant(), 0, settings.model(), null, null);
+        }
+        sessions.put(token, guest);
+        return guest;
+    }
+
+    private void charge(String kind, String address, Duration period, int limit) {
+        if (cache != null && !cache.charge(kind, address, period, limit)) {
+            throw new ResponseStatusException(TOO_MANY_REQUESTS, "Достигнут лимит запросов. Попробуйте позже.");
+        }
+    }
+
     private View snapshot(Guest guest) {
         return guest == null ? new View(false, null, false, null, null, null)
                 : new View(true, guest.expiresAt, settings.live(), settings.model(), guest.status, guest.report);
     }
 
     private Guest current(String token) {
+        if (token == null || !token.matches("[0-9a-f-]{36}")) {
+            return null;
+        }
         var guest = sessions.get(token);
+        if (guest == null && cache != null && sessions.size() < settings.sessions()) {
+            guest = restore(token);
+        }
+        if (guest != null) {
+            Trace.set(Trace.current().withSession(guest.id));
+        }
         if (guest != null && !guest.expiresAt.isAfter(clock.instant())) {
-            close(token);
+            remove(token, "expired");
             return null;
         }
         return guest;
@@ -126,10 +197,13 @@ class DemoSessions {
                 throw new ResponseStatusException(TOO_MANY_REQUESTS, "Нет свободных сессий. Попробуйте позже.");
             }
         }
+        charge("open", address, Duration.ofMinutes(1), settings.startsPerMinute());
         starts.charge(address, now);
         String id = UUID.randomUUID().toString();
         Guest opened = new Guest(now.plus(settings.lifetime()));
+        save(id, opened);
         sessions.put(id, opened);
+        Trace.set(Trace.current().withSession(opened.id));
         return new Opened(id, snapshot(opened), true);
     }
 
@@ -155,16 +229,34 @@ class DemoSessions {
         }
         Instant now = clock.instant();
         runs.check(address, now);
-        Runnable task = () -> process(token);
-        try {
-            executor.execute(task);
-        } catch (RejectedExecutionException e) {
+        if (executor.getActiveCount() >= settings.concurrency() && executor.getQueue().remainingCapacity() == 0) {
             throw new ResponseStatusException(TOO_MANY_REQUESTS, "Очередь заполнена. Повторите попытку позже.");
+        }
+        charge("run", address, Duration.ofHours(1), settings.runsPerHour());
+        Trace trace = Trace.current().withSession(guest.id).startRun();
+        Trace.set(trace);
+        guest.trace = trace;
+        guest.run = trace.run();
+        guest.queued = clock.instant();
+        guest.started = System.nanoTime();
+        guest.status = "queued";
+        guest.pending = () -> process(token, guest);
+        try {
+            save(token, guest);
+            executor.execute(guest.pending);
+        } catch (RuntimeException e) {
+            guest.status = "idle";
+            guest.pending = null;
+            guest.run = null;
+            if (e instanceof RejectedExecutionException) {
+                save(token, guest);
+                throw new ResponseStatusException(TOO_MANY_REQUESTS, "Очередь заполнена. Повторите попытку позже.");
+            }
+            throw e;
         }
         outstanding++;
         runs.charge(address, now);
-        guest.status = "queued";
-        guest.pending = task;
+        record(guest, "queued", null);
         return snapshot(guest);
     }
 
@@ -172,60 +264,126 @@ class DemoSessions {
         return outstanding > 0;
     }
 
-    private void process(String token) {
+    private void record(Guest guest, String status, String error) {
+        if (journal != null) {
+            journal.event(guest.trace, "report.generate", "D17.verify", status, error, guest.queued,
+                    AuditJournal.elapsed(guest.started), settings.model(), null, null);
+        }
+    }
+
+    private void process(String token, Guest guest) {
+        Trace.set(guest.trace);
         try {
-            analyze(token);
+            synchronized (this) {
+                if (current(token) != guest) {
+                    record(guest, "cancelled", "SESSION_CLOSED");
+                    return;
+                }
+                guest.pending = null;
+                guest.status = "running";
+                save(token, guest);
+                record(guest, "started", null);
+            }
+            var analysis = worker.analyze();
+            if (vault != null) {
+                vault.save(guest.trace, analysis, guest.started);
+            }
+            synchronized (this) {
+                if (sessions.get(token) == guest) {
+                    guest.report = analysis;
+                    guest.status = "done";
+                    save(token, guest);
+                }
+            }
+            record(guest, "success", null);
+        } catch (InterruptedException e) {
+            record(guest, "cancelled", "INTERRUPTED");
+            synchronized (this) {
+                if (sessions.get(token) == guest) {
+                    markFailed(token, guest);
+                }
+            }
+            Thread.currentThread().interrupt();
+        } catch (IOException | RuntimeException e) {
+            String error = e instanceof LocalWorker.WorkerError w ? "WORKER_HTTP_" + w.code
+                    : e instanceof java.net.ConnectException ? "WORKER_UNAVAILABLE"
+                    : e instanceof java.net.http.HttpTimeoutException ? "WORKER_TIMEOUT"
+                    : "S3_WRITE_FAILURE".equals(e.getMessage()) ? "S3_WRITE_FAILURE"
+                    : e instanceof IOException ? "WORKER_RESPONSE_FAILURE" : "STORAGE_FAILURE";
+            log.warn("Demo analysis failed request={} code={}", guest.trace.request(), error);
+            record(guest, "failure", error);
+            synchronized (this) {
+                if (sessions.get(token) == guest) {
+                    markFailed(token, guest);
+                }
+            }
         } finally {
+            Trace.clear();
             synchronized (this) {
                 outstanding--;
             }
         }
     }
 
-    private void analyze(String token) {
-        synchronized (this) {
-            Guest guest = current(token);
-            if (guest == null) {
-                return;
-            }
-            guest.pending = null;
-            guest.status = "running";
-        }
-        AnalysisReport result = null;
+    private void markFailed(String token, Guest guest) {
+        guest.status = "failed";
+        guest.report = null;
         try {
-            result = worker.analyze();
-        } catch (IOException | RuntimeException e) {
-            log.warn("Demo analysis failed: {}", e.getClass().getSimpleName());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        synchronized (this) {
-            Guest guest = current(token);
-            if (guest != null) {
-                guest.report = result;
-                guest.status = result == null ? "failed" : "done";
-            }
+            save(token, guest);
+        } catch (RuntimeException unavailable) {
+            log.error("session_write_failure request={}", guest.trace.request());
         }
     }
 
     synchronized void close(String token) {
+        if (token == null || !token.matches("[0-9a-f-]{36}")) {
+            return;
+        }
+        var existing = sessions.get(token);
+        if (existing != null) {
+            Trace.set(Trace.current().withSession(existing.id));
+        } else if (cache != null) {
+            var stored = cache.load(token);
+            if (stored != null) {
+                Trace.set(Trace.current().withSession(stored.id()));
+            }
+        }
+        remove(token, "logout");
+    }
+
+    private void remove(String token, String reason) {
         Guest guest = sessions.remove(token);
         if (guest != null && guest.pending != null && executor.remove(guest.pending)) {
             outstanding--;
+            record(guest, "cancelled", "SESSION_CLOSED");
+        }
+        if (guest != null && "expired".equals(reason) && journal != null) {
+            journal.event(new Trace(guest.id, UUID.randomUUID(), null, null), "session.expire", reason,
+                    "success", null, clock.instant(), 0, null, null, null);
+        }
+        if (cache != null) {
+            cache.forget(token);
         }
     }
 
     @Scheduled(fixedDelay = 30000)
     synchronized void cleanup() {
-        Instant now = clock.instant();
+        var now = clock.instant();
         sessions.entrySet().stream().filter(e -> !e.getValue().expiresAt.isAfter(now))
-                .map(Map.Entry::getKey).toList().forEach(this::close);
+                .map(Map.Entry::getKey).toList().forEach(token -> remove(token, "expired"));
         starts.expire(now);
         runs.expire(now);
     }
 
     @PreDestroy
     synchronized void stop() {
+        for (var entry : sessions.entrySet()) {
+            Guest guest = entry.getValue();
+            if (guest.pending != null && executor.remove(guest.pending)) {
+                markFailed(entry.getKey(), guest);
+                record(guest, "cancelled", "SHUTDOWN");
+            }
+        }
         sessions.clear();
         executor.shutdownNow();
     }

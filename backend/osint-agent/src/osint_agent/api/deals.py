@@ -16,6 +16,8 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
+from osint_agent import event_log
+
 from ..pitchdeck import documents
 from . import pitchdeck
 
@@ -183,7 +185,11 @@ STAGE_NAMES = dict(
 
 @router.post("", status_code=201)
 def create(body: Deal):
-    return save(body, str(uuid4()))
+    key = str(uuid4())
+    result = save(body, key)
+    event_log.bind_project(key)
+    event_log.emit("deal.create", "deal.create", "success")
+    return result
 
 
 @router.put("/{deal_id}")
@@ -259,24 +265,32 @@ def upload(deal_id: UUID, stage: Stage, revision: int, file: Annotated[UploadFil
             (key, stage, name.casefold()),
         ).fetchone()[0]
         db.execute("INSERT OR IGNORE INTO blobs VALUES(?,?,?)", (key, sha, content))
+        file_id = str(uuid4())
         db.execute(
             "INSERT INTO filings VALUES(?,?,?,?,?,?,?,?,?,0)",
-            (str(uuid4()), key, stage, name, name.casefold(), version, sha, len(content), now()),
+            (file_id, key, stage, name, name.casefold(), version, sha, len(content), now()),
         )
         changed(db, key, f"{STAGE_NAMES[stage]}. Добавлен файл «{name}», версия {version}")
-        return detail(db, current(db, key))
+        result = detail(db, current(db, key))
+    event_log.bind_project(key)
+    event_log.document("document.upload", "deal." + stage, uid=file_id, sha=sha,
+                       size=len(content), name=name)
+    return result
 
 
 @router.get("/{deal_id}/files/{file_id}")
 def download(deal_id: UUID, file_id: UUID):
     with connection() as db:
         row = db.execute(
-            "SELECT name,data FROM filings JOIN blobs USING(deal_id,sha) "
+            "SELECT name,data,sha FROM filings JOIN blobs USING(deal_id,sha) "
             "WHERE deal_id=? AND id=? AND removed=0",
             (str(deal_id), str(file_id)),
         ).fetchone()
         if not row:
             raise HTTPException(404, "Документ не найден в этой сделке.")
+        event_log.bind_project(deal_id)
+        event_log.document("document.read", "deal.download", uid=file_id, sha=row["sha"],
+                           size=len(row["data"]), name=row["name"])
         return Response(
             row["data"],
             media_type="application/octet-stream",
@@ -330,7 +344,7 @@ def selected_files(key, revision, body):
         size = 0
         for file in body.files:
             row = db.execute(
-                "SELECT name,version,stage,data FROM filings JOIN blobs USING(deal_id,sha) "
+                "SELECT name,version,stage,data,sha FROM filings JOIN blobs USING(deal_id,sha) "
                 "WHERE deal_id=? AND id=? AND removed=0",
                 (key, str(file)),
             ).fetchone()
@@ -339,6 +353,10 @@ def selected_files(key, revision, body):
             size += len(row["data"])
             if size > documents.MAX_BYTES:
                 raise HTTPException(413, "Общий размер файлов превышает 60 МБ.")
+            event_log.document(
+                "document.read", "deal.draft", uid=file, sha=row["sha"],
+                size=len(row["data"]), name=row["name"],
+            )
             files.append(
                 (
                     f"{STAGE_NAMES[row['stage']]} · версия {row['version']} · {row['name']}",
@@ -354,6 +372,7 @@ async def draft(deal_id: UUID, revision: int, body: DraftSelection):
     from . import documents as analysis
 
     key = str(deal_id)
+    event_log.bind_project(key)
     project, files = await asyncio.to_thread(selected_files, key, revision, body)
     originals = []
     if body.originals:
@@ -363,6 +382,11 @@ async def draft(deal_id: UUID, revision: int, body: DraftSelection):
         originals = [d for d in docs if d["sha"] in body.originals]
         if len(originals) != len(body.originals):
             raise HTTPException(409, "Состав документов изменился. Обновите страницу.")
+        for doc in originals:
+            event_log.document(
+                "document.read", "deal.draft.original", sha=doc["sha"],
+                size=doc["size"], name=doc["name"],
+            )
     try:
         docs, _ = await asyncio.to_thread(documents.prepare, originals, files)
         documents.check_limits(docs)

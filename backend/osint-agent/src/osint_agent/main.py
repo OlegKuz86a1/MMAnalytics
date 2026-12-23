@@ -1,11 +1,14 @@
 """FastAPI application entry point."""
 
+import asyncio
+import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from osint_agent import event_log
 from osint_agent.api.companies import router as companies_router
 from osint_agent.api.counterparties import router as counterparties_router
 from osint_agent.api.deals import router as deals_router
@@ -49,14 +52,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     from osint_agent.api.pitchdeck import resume_checks, resume_reports
 
-    resume_checks()
-    if not app.state.standalone_registry:
-        resume_reports()
-    yield
-
-    # Shutdown
-    await cache.disconnect()
-    logger.info("shutdown")
+    writer = app.state.audit_writer
+    if writer:
+        writer.start()
+    try:
+        with event_log.recovery(writer):
+            resume_checks()
+            if not app.state.standalone_registry:
+                resume_reports()
+        yield
+    finally:
+        if writer:
+            await asyncio.to_thread(writer.close)
+        await cache.disconnect()
+        logger.info("shutdown")
 
 
 def create_app(*, legacy=False) -> FastAPI:
@@ -84,6 +93,10 @@ def create_app(*, legacy=False) -> FastAPI:
         allow_headers=["*"],
     )
 
+    dsn = os.getenv("MMA_AUDIT_DATABASE_URL")
+    app.state.audit_writer = event_log.EventWriter(dsn) if dsn else None
+    if dsn:
+        app.add_middleware(event_log.AuditMiddleware, writer=app.state.audit_writer)
     app.state.standalone_registry = legacy
     if legacy:
         app.include_router(graph_router)

@@ -12,6 +12,8 @@ from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from uuid import uuid4
 
+from osint_agent import event_log
+
 DB = "research.sqlite3"
 POLICY = "research-1"
 _active = ContextVar("mma_research", default=None)
@@ -148,10 +150,13 @@ class Journal:
             )
         state, reason, payload = "failed", "", None
         try:
-            result = await fn()
-            payload = json.dumps(result, ensure_ascii=False, allow_nan=False)
-            state = "done" if usable is None or usable(result) else "partial"
-            return result
+            with event_log.stage(name) as span:
+                result = await fn()
+                payload = json.dumps(result, ensure_ascii=False, allow_nan=False)
+                state = "done" if usable is None or usable(result) else "partial"
+                if state == "partial":
+                    span.fail("partial_result")
+                return result
         except BaseException as exc:
             reason = type(exc).__name__
             raise

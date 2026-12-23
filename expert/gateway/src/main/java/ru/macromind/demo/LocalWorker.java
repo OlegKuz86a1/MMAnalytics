@@ -20,18 +20,35 @@ class LocalWorker {
             .build();
     private final DemoSettings settings;
     private final ObjectMapper mapper;
+    private final AuditJournal journal;
 
-    LocalWorker(DemoSettings settings, ObjectMapper mapper) {
+    @org.springframework.beans.factory.annotation.Autowired
+    LocalWorker(DemoSettings settings, ObjectMapper mapper, AuditJournal journal) {
         this.settings = settings;
         this.mapper = mapper;
+        this.journal = journal;
+    }
+
+    LocalWorker(DemoSettings settings, ObjectMapper mapper) {
+        this(settings, mapper, null);
     }
 
     private byte[] fetch(HttpRequest request) throws IOException, InterruptedException {
         var result = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        if (journal != null) {
+            journal.timings(result.headers(), "GET".equals(request.method()));
+        }
         if (result.statusCode() != 200 || result.body().length > 131072) {
-            throw new IOException("Worker response unavailable");
+            throw new WorkerError(result.statusCode());
         }
         return result.body();
+    }
+
+    static class WorkerError extends IOException {
+        final int code;
+        WorkerError(int code) {
+            this.code = code;
+        }
     }
 
     boolean ready() {

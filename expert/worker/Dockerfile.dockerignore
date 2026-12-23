@@ -17,6 +17,7 @@
 !backend/osint-agent/src/osint_agent/
 !backend/osint-agent/src/osint_agent/__init__.py
 !backend/osint-agent/src/osint_agent/editorial.py
+!backend/osint-agent/src/osint_agent/event_log.py
 !backend/osint-agent/src/osint_agent/pitchdeck/
 !backend/osint-agent/src/osint_agent/pitchdeck/__init__.py
 !backend/osint-agent/src/osint_agent/pitchdeck/ocr.py

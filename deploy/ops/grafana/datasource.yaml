@@ -1,0 +1,21 @@
+apiVersion: 1
+datasources:
+  - name: MacroMind
+    uid: mma-audit
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: $MMA_GRAFANA_DB_HOST
+    user: mma_grafana
+    isDefault: true
+    editable: false
+    jsonData:
+      database: mma_audit
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+      maxOpenConns: 6
+      maxIdleConns: 2
+      connMaxLifetime: 300
+      timeInterval: 30s
+    secureJsonData:
+      password: $MMA_GRAFANA_DB_PASSWORD

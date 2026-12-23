@@ -8,7 +8,7 @@ RUN pip install --no-cache-dir -r requirements.txt && \
         pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.8.0 && \
         pip install --no-cache-dir -r requirements-nlp.txt; \
     fi && pip check
-COPY backend/osint-agent/src/osint_agent/__init__.py backend/osint-agent/src/osint_agent/editorial.py backend/osint-agent/src/osint_agent/
+COPY backend/osint-agent/src/osint_agent/__init__.py backend/osint-agent/src/osint_agent/editorial.py backend/osint-agent/src/osint_agent/event_log.py backend/osint-agent/src/osint_agent/
 COPY backend/osint-agent/src/osint_agent/pitchdeck/ backend/osint-agent/src/osint_agent/pitchdeck/
 COPY expert/gateway/src/main/resources/demo/*.pdf expert/gateway/src/main/resources/demo/
 COPY expert/worker/*.py expert/worker/

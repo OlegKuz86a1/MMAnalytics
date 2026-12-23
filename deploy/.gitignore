@@ -11,3 +11,7 @@
 *.local
 *.env
 .env*
+credentials/
+tmp*/
+!ops/grafana/dashboard.json
+!ops/grafana/gpu.json

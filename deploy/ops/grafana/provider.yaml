@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: MacroMind
+    type: file
+    folder: MacroMind
+    allowUiUpdates: false
+    disableDeletion: true
+    updateIntervalSeconds: 60
+    options:
+      path: $MMA_GRAFANA_DASHBOARDS

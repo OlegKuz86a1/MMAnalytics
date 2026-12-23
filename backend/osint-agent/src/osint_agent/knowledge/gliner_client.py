@@ -13,6 +13,8 @@ from typing import Any
 
 import httpx
 
+from osint_agent import event_log
+
 DEFAULT_LABELS = ("компания", "продукт", "технология", "покупатель")
 
 
@@ -80,7 +82,10 @@ class GlinerClient:
         }
         client = await self._get_client()
         try:
-            r = await client.post(f"{self.base_url}/extract", json=body)
+            r = await event_log.model_post(
+                client, f"{self.base_url}/extract", operation="knowledge.extract",
+                model="GLiNER", json=body,
+            )
         except httpx.TimeoutException:
             return GlinerResult(entities=[], ok=False, error="GLiNER не ответил вовремя", error_code="timeout")
         except httpx.RequestError:

@@ -12,6 +12,7 @@ name: Expert demo checks
       - 'front/tests/expert.test.js'
       - 'front/vite.expert.config.js'
       - 'backend/osint-agent/src/osint_agent/editorial.py'
+      - 'backend/osint-agent/src/osint_agent/event_log.py'
       - 'backend/osint-agent/src/osint_agent/pitchdeck/**'
       - 'prototype/**'
   workflow_dispatch:

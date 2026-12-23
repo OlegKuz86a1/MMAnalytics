@@ -1,12 +1,21 @@
 import asyncio
+import base64
+import gzip
 import json
+from datetime import UTC, datetime
+from uuid import UUID
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from expert.worker.analysis import InvalidEvidence, apply_cascade, load_documents, version_result
-from expert.worker.app import Settings, create_app
+from expert.worker.analysis import (
+    InvalidEvidence,
+    apply_cascade,
+    load_documents,
+    version_result,
+)
+from expert.worker.app import Engine, Settings, create_app
 from expert.worker.research import Candidate, check_model, decision
 
 
@@ -69,11 +78,31 @@ def test_real_pdf_pipeline_with_isolated_mock():
     app = create_app(Settings(), httpx.MockTransport(respond))
     with TestClient(app) as c:
         assert c.get("/live").json()["ok"]
-        assert c.get("/health").json() == {"ready": True, "model": "qwen4"}
+        first_health = c.get("/health")
+        assert first_health.json() == {"ready": True, "model": "qwen4"}
+        second_health = c.get("/health")
+        instance = first_health.headers["X-MMA-Instance"]
+        assert str(UUID(instance)) == second_health.headers["X-MMA-Instance"]
+        prep = timings(first_health, "X-MMA-Preparation")
+        assert prep == timings(second_health, "X-MMA-Preparation")
+        assert [x["document_id"] for x in prep if x["event_type"] == "document.check"] == [
+            "D17-1", "D17-2", "D17-3", "D17-4"
+        ]
+        assert all(x["model"] is None for x in prep)
         assert c.get("/docs").status_code == 404
         response = c.post("/analyze", json={"model": "other", "documents": ["test-marker"]})
         assert response.status_code == 200
         assert seen == [3, 4]
+        log = timings(response)
+        assert [x["operation"] for x in log if x["event_type"] == "model.call"] == [
+            "v1.dossier", "v2.dossier"
+        ]
+        assert {x["model"] for x in log if x["event_type"] == "model.call"} == {"qwen4"}
+        assert all(x["status"] == "success" and x["error_code"] is None for x in log)
+        assert [x["document_id"] for x in log if x["operation"].endswith(".payment")] == [
+            "D17-3", "D17-4"
+        ]
+        assert all(x["operation"] != "prepare" for x in log)
         report = response.json()
         first, second = report["versions"]
         assert report["model"] == "qwen4"
@@ -134,6 +163,18 @@ def test_refuse_without_fallback(response):
         r = client.post("/analyze")
         assert r.status_code == (504 if response == "timeout" else 502)
         assert "details-must-not-leak" not in r.text and "versions" not in r.text
+        log = timings(r)
+        assert log[0]["status"] == "failure"
+        code = {
+            "incomplete": "INVALID_VALUE",
+            "unsupported": "INVALID_EVIDENCE",
+            "not-json": "INVALID_JSON",
+            "timeout": "TIMEOUT",
+            "error": "MODEL_HTTP_500"
+        }[response]
+        assert any(row["error_code"] == code for row in log)
+        calls = [row for row in log if row["event_type"] == "model.call"]
+        assert len(calls) == (1 if response in ("error", "timeout") else 2)
 
 
 @pytest.mark.parametrize(
@@ -166,7 +207,10 @@ def test_locked_worker():
     app = create_app(Settings(), httpx.MockTransport(lambda req: httpx.Response(500)))
     with TestClient(app) as client:
         asyncio.run(app.state.engine.slots.acquire())
-        assert client.post("/analyze").status_code == 429
+        busy = client.post("/analyze")
+        assert busy.status_code == 429
+        events = timings(busy)
+        assert len(events) == 1 and events[0]["error_code"] == "BUSY"
 
 
 def test_cascade_routes_only_uncertain_candidates():
@@ -319,3 +363,118 @@ def test_plan_year_is_bound_to_adjacent_heading():
     report["plan"]["text"] = "План поставки 30 приборов в 2026 году"
     with pytest.raises(InvalidEvidence):
         version_result(1, docs, report)
+
+
+def timings(response, header="X-MMA-Timings"):
+    value = response.headers[header]
+    assert len(value) < 3500 and "=" not in value
+    payload = gzip.decompress(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
+    assert len(payload) < 32768
+    events = json.loads(payload)
+    assert "details-must-not-leak" not in str(events) and "test-marker" not in str(events)
+    assert 0 < len(events) <= 64
+    for row in events:
+        assert set(row) == {
+            "event_type", "operation", "model", "document_id", "duration_ms",
+            "occurred_at", "status", "error_code"
+        }
+        assert datetime.fromisoformat(row["occurred_at"]).tzinfo == UTC
+        assert type(row["duration_ms"]) is int and row["duration_ms"] >= 0
+    return events
+
+
+def test_preparation_failure_never_attempts_generation(monkeypatch):
+    def broken(_):
+        raise ValueError("details-must-not-leak")
+
+    monkeypatch.setattr(Engine, "prepare", broken)
+    with TestClient(create_app(Settings(), httpx.MockTransport(lambda req: pytest.fail()))) as c:
+        health = c.get("/health")
+        assert not health.json()["ready"]
+        assert timings(health, "X-MMA-Preparation")[0]["error_code"] == "INVALID_VALUE"
+        failure = c.post("/analyze")
+        assert failure.status_code == 503
+        log = timings(failure)
+        assert log[0]["error_code"] == "UNAVAILABLE"
+        assert not [row for row in log if row["event_type"] == "model.call"]
+
+
+def test_recovered_retry_and_cascade_have_independent_events():
+    calls = []
+
+    async def respond(req):
+        if req.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "qwen4"}]})
+        fields = json.loads(json.loads(req.content)["messages"][1]["content"])
+        calls.append(len(calls))
+        if "documents" not in fields:
+            return completion({"f0": "not_confirmed"})
+        result = sample("4" in fields["documents"])
+        if len(calls) == 2:
+            result["delivery"]["text"] = "Приняты 888 приборов."
+        return completion(result)
+
+    app = create_app(Settings(), httpx.MockTransport(respond))
+    with TestClient(app) as c:
+        app.state.engine.labels = {Candidate(2, "Ожидается ещё 5 приборов", "5 приборов"): None}
+        first = c.post("/analyze")
+        second = c.post("/analyze")
+        assert first.status_code == second.status_code == 200
+        events = timings(first)
+        assert events[0]["status"] == "success"
+        assert any(event["error_code"] == "INVALID_EVIDENCE" for event in events)
+        actual = [event for event in events if event["event_type"] == "model.call"]
+        assert [e["operation"] for e in actual] == ["v1.cascade", "v1.dossier", "v1.retry", "v2.dossier"]
+        assert actual[0]["document_id"] == "D17-2"
+        assert not any(e["operation"] == "v1.retry" for e in timings(second))
+
+
+def test_concurrent_requests_do_not_mix_timings():
+    first = asyncio.Event()
+    release = asyncio.Event()
+
+    async def reply(req):
+        if req.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "qwen4"}]})
+        if not first.is_set():
+            first.set()
+            await release.wait()
+            raise httpx.ReadTimeout("details-must-not-leak")
+        fields = json.loads(json.loads(req.content)["messages"][1]["content"])
+        return completion(sample("4" in fields["documents"]))
+
+    async def run():
+        app = create_app(Settings(concurrency=2), httpx.MockTransport(reply))
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://worker") as c,
+        ):
+            slow = asyncio.create_task(c.post("/analyze"))
+            await asyncio.wait_for(first.wait(), 2)
+            fast = await c.post("/analyze")
+            release.set()
+            failed = await slow
+            assert fast.status_code == 200 and failed.status_code == 504
+            assert all(event["status"] == "success" for event in timings(fast))
+            bad = timings(failed)
+            assert [e["operation"] for e in bad if e["model"]] == ["v1.dossier"]
+            assert not any(e["operation"].startswith("v2.") for e in bad)
+
+    asyncio.run(run())
+
+
+def test_deadline_is_logged_even_when_cancelling_inflight_inference():
+    async def stalled(req):
+        if req.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "qwen4"}]})
+        await asyncio.sleep(10)
+
+    app = create_app(Settings(timeout=1), httpx.MockTransport(stalled))
+    with TestClient(app) as c:
+        result = c.post("/analyze")
+        assert result.status_code == 504
+        events = timings(result)
+        assert events[0]["error_code"] == "TIMEOUT"
+        calls = [x for x in events if x["event_type"] == "model.call"]
+        assert len(calls) == 1 and calls[0]["error_code"] == "CANCELLED"
+        assert calls[0]["duration_ms"] >= 900

@@ -1,0 +1,1836 @@
+{
+  "uid": "mma-operations",
+  "id": null,
+  "title": "MacroMind Analytics. Обработка документов",
+  "description": "Сессии, подготовка отчётов и работа моделей. Выберите период и сравните события по идентификатору запуска.",
+  "tags": [
+    "MacroMind",
+    "Операции"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "graphTooltip": 1,
+  "timezone": "Europe/Moscow",
+  "refresh": "1m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "1m",
+      "5m",
+      "15m",
+      "30m",
+      "1h"
+    ],
+    "time_options": [
+      "15m",
+      "1h",
+      "6h",
+      "12h",
+      "24h",
+      "2d",
+      "7d",
+      "30d"
+    ]
+  },
+  "templating": {
+    "list": []
+  },
+  "links": [],
+  "annotations": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Сессии",
+      "description": "Сессии с активностью в периоде. Действия Java и обработчика в одной сессии учитываются один раз.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT count(DISTINCT session_id) AS \"Сессии\"\nFROM observability.events\nWHERE $__timeFilter(occurred_at) AND session_id IS NOT NULL",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Нет данных"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Готовые отчёты",
+      "description": "Успешные запуски по времени начала. Просмотры готового учебного примера сюда не входят.",
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS \"Готово\"\nFROM observability.runs\nWHERE $__timeFilter(first_event) AND status = 'success'",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Нет данных",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              },
+              {
+                "value": 1,
+                "color": "green"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Ошибки отчётов",
+      "description": "Число запусков с итоговой ошибкой. Сбои отдельных этапов приведены в журнале ниже.",
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS \"Ошибки\"\nFROM observability.runs\nWHERE $__timeFilter(first_event) AND status = 'failure'",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Нет данных",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Без итога",
+      "description": "Среди запусков за выбранный период. Проверьте очередь и журнал, если итоговое событие долго не появляется.",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS \"Без итога\"\nFROM observability.runs\nWHERE $__timeFilter(first_event) AND status IN ('queued','started')",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Нет данных",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "text"
+              },
+              {
+                "value": 1,
+                "color": "orange"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Медиана времени отчёта",
+      "description": "Половина готовых отчётов уложилась в это время. Общая выборка включает демо и рабочие проекты. Сравнение по типам отчёта приведено ниже.",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms) AS \"Время\"\nFROM observability.runs\nWHERE $__timeFilter(first_event) AND status = 'success'",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 1,
+          "noValue": "Нет данных"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "p95 времени отчёта",
+      "description": "В это время уложились не менее 95% готовых отчётов. Общая выборка включает демо и рабочие проекты. Сравнение по типам отчёта приведено ниже.",
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ms) AS \"Время\"\nFROM observability.runs\nWHERE $__timeFilter(first_event) AND status = 'success'",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 1,
+          "noValue": "Нет данных"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Статусы по времени запуска",
+      "description": "У каждого отчёта один итог. Незавершённые запуски входят в группу «Без итога».",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(first_event, '$__interval'),\n       count(*) FILTER (WHERE status='success') AS \"Готово\",\n       count(*) FILTER (WHERE status='failure') AS \"Ошибка\",\n       count(*) FILTER (WHERE status IN ('cancelled','denied')) AS \"Отмена или отказ\",\n       count(*) FILTER (WHERE status IN ('queued','started')) AS \"Без итога\"\nFROM observability.runs\nWHERE $__timeFilter(first_event)\nGROUP BY 1 ORDER BY 1",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 76,
+            "showPoints": "never",
+            "pointSize": 5,
+            "spanNulls": false,
+            "axisLabel": "Отчёты",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Готово"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ошибка"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Отмена или отказ"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Без итога"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "maxDataPoints": 100,
+      "interval": "1m"
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Время подготовки готовых отчётов",
+      "description": "Медиана и p95 по времени начала. При малом числе запусков p95 может совпадать с максимальным временем.",
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(first_event, '$__interval'),\n       percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms) AS \"Медиана\",\n       percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ms) AS \"p95\"\nFROM observability.runs\nWHERE $__timeFilter(first_event) AND status='success'\nGROUP BY 1 ORDER BY 1",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 5,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "axisLabel": "Время",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Медиана"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "maxDataPoints": 100,
+      "interval": "1m"
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Сравнение отчётов по типу",
+      "description": "Время рассчитано по успешным запускам. В демо оно включает ожидание в очереди и сохранение результата. В рабочей части измеряется соответствующий этап подготовки.",
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 7
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT CASE service WHEN 'gateway' THEN 'Демо' WHEN 'worker' THEN 'Обработчик' WHEN 'workspace' THEN 'Рабочая часть' ELSE 'Другое' END AS \"Контур\", CASE operation WHEN 'D17.verify' THEN 'Договор Д-17' WHEN 'project.summary' THEN 'Отчёт проекта' WHEN 'research.public' THEN 'Исследование' WHEN 'extract.entities' THEN 'Сущности' WHEN 'classify.status' THEN 'Статус факта' WHEN 'v1.cascade' THEN 'Уточнение статуса' WHEN 'v1.dossier' THEN 'Без выписки' WHEN 'v2.dossier' THEN 'С выпиской' ELSE CASE WHEN operation ~ '^[A-Za-z0-9._:-]{1,128}$' THEN operation WHEN operation LIKE '%/market/%' THEN 'Рынок' WHEN operation LIKE '%/deals/%' THEN 'Черновик сделки' ELSE 'Другое' END END AS \"Этап\",\n       count(*) AS \"Всего\",\n       count(*) FILTER (WHERE status='success') AS \"Готово\",\n       count(*) FILTER (WHERE status='failure') AS \"Ошибки\",\n       count(*) FILTER (WHERE status IN ('denied','cancelled')) AS \"Отказы и отмены\",\n       count(*) FILTER (WHERE status IN ('started','queued')) AS \"Без итога\",\n       percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE status='success') AS \"Медиана\",\n       percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE status='success') AS \"p95\"\nFROM observability.runs\nWHERE $__timeFilter(first_event)\nGROUP BY 1,2 ORDER BY 1,2 LIMIT 100",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Контур"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 138
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Этап"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 188
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Медиана"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Сессии и действия",
+      "description": "Последние 100 сессий по активности за период. Вход отмечен, если хотя бы одно действие прошло с проверенной учётной записью. Повторный опрос состояния не увеличивает число отчётов.",
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "WITH active AS (\n  SELECT session_id, min(occurred_at) AS started,\n         max(occurred_at + coalesce(duration_ms,0) * interval '1 millisecond') AS last_seen,\n         bool_or(authenticated) AS signed_in,\n         bool_or(service='workspace') AS workspace,\n         count(*) FILTER (WHERE event_type='document.upload' AND status='success') AS uploads,\n         count(*) FILTER (WHERE event_type='document.read' AND status='success') AS reads,\n         count(*) FILTER (WHERE event_type='model.call' AND status IN ('success','failure','cancelled')) AS calls\n  FROM observability.events\n  WHERE $__timeFilter(occurred_at) AND session_id IS NOT NULL\n  GROUP BY session_id ORDER BY last_seen DESC LIMIT 100\n), outcomes AS (\n  SELECT session_id, count(*) FILTER (WHERE status='success') AS ready, count(*) FILTER (WHERE status='failure') AS errors\n  FROM observability.runs\n  WHERE $__timeFilter(first_event) AND session_id IS NOT NULL\n  GROUP BY session_id\n)\nSELECT last_seen AS \"Последнее действие\",\n       CASE WHEN workspace THEN 'Рабочая часть' ELSE 'Демо' END AS \"Контур\",\n       CASE WHEN signed_in THEN 'С учётной записью' ELSE 'Без входа' END AS \"Вход\",\n       uploads AS \"Загрузки\", reads AS \"Чтения\", calls AS \"Вызовы моделей\",\n       coalesce(ready,0) AS \"Готово\", coalesce(errors,0) AS \"Ошибки отчётов\",\n       session_id::text AS \"Сессия\", started AS \"Начало\"\nFROM active LEFT JOIN outcomes USING (session_id)\nORDER BY last_seen DESC",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Последнее действие"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 184
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Контур"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 138
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Вход"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 172
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Сессия"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 306
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Начало"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 174
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Последние запуски отчётов",
+      "description": "Скопируйте идентификатор запуска для поиска этапов, вызовов моделей и ошибок. Фильтры в заголовках действуют в пределах таблицы. Пустая длительность означает, что итоговое время неизвестно.",
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT first_event AS \"Начало\", CASE service WHEN 'gateway' THEN 'Демо' WHEN 'worker' THEN 'Обработчик' WHEN 'workspace' THEN 'Рабочая часть' ELSE 'Другое' END AS \"Контур\", CASE operation WHEN 'D17.verify' THEN 'Договор Д-17' WHEN 'project.summary' THEN 'Отчёт проекта' WHEN 'research.public' THEN 'Исследование' WHEN 'extract.entities' THEN 'Сущности' WHEN 'classify.status' THEN 'Статус факта' WHEN 'v1.cascade' THEN 'Уточнение статуса' WHEN 'v1.dossier' THEN 'Без выписки' WHEN 'v2.dossier' THEN 'С выпиской' ELSE CASE WHEN operation ~ '^[A-Za-z0-9._:-]{1,128}$' THEN operation WHEN operation LIKE '%/market/%' THEN 'Рынок' WHEN operation LIKE '%/deals/%' THEN 'Черновик сделки' ELSE 'Другое' END END AS \"Этап\",\n       CASE status WHEN 'success' THEN 'Готово' WHEN 'failure' THEN 'Ошибка' WHEN 'denied' THEN 'Отказ' WHEN 'queued' THEN 'В очереди' WHEN 'started' THEN 'В работе' WHEN 'cancelled' THEN 'Отмена' END AS \"Статус\", duration_ms AS \"Время работы\", CASE WHEN error_code ~ '^[A-Za-z0-9._:-]{1,96}$' THEN error_code END AS \"Код\",\n       session_id::text AS \"Сессия\", run_id::text AS \"Запуск\"\nFROM observability.runs\nWHERE $__timeFilter(first_event)\nORDER BY first_event DESC LIMIT 100",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Начало"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 174
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Контур"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 138
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Этап"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 188
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Статус"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 148
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Время работы"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Код"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 210
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Сессия"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 306
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Запуск"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 306
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Модели в пользовательских сессиях",
+      "description": "Время вызова включает ожидание сервиса. Вызовы могут идти параллельно, поэтому их сумма может превышать время отчёта.",
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 24,
+        "h": 7
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT CASE WHEN model ~ '^[A-Za-z0-9._:-]{1,128}$' THEN model ELSE 'Не указана' END AS \"Модель\", CASE service WHEN 'gateway' THEN 'Демо' WHEN 'worker' THEN 'Обработчик' WHEN 'workspace' THEN 'Рабочая часть' ELSE 'Другое' END AS \"Контур\", CASE operation WHEN 'D17.verify' THEN 'Договор Д-17' WHEN 'project.summary' THEN 'Отчёт проекта' WHEN 'research.public' THEN 'Исследование' WHEN 'extract.entities' THEN 'Сущности' WHEN 'classify.status' THEN 'Статус факта' WHEN 'v1.cascade' THEN 'Уточнение статуса' WHEN 'v1.dossier' THEN 'Без выписки' WHEN 'v2.dossier' THEN 'С выпиской' ELSE CASE WHEN operation ~ '^[A-Za-z0-9._:-]{1,128}$' THEN operation WHEN operation LIKE '%/market/%' THEN 'Рынок' WHEN operation LIKE '%/deals/%' THEN 'Черновик сделки' ELSE 'Другое' END END AS \"Этап\",\n       count(*) AS \"Вызовы\", count(*) FILTER (WHERE status='failure') AS \"Ошибки\",\n       count(*) FILTER (WHERE status='cancelled') AS \"Отмены\",\n       sum(duration_ms) AS \"Сумма времени\",\n       percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms) AS \"Медиана\",\n       percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ms) AS \"p95\"\nFROM observability.events\nWHERE $__timeFilter(occurred_at) AND event_type='model.call' AND session_id IS NOT NULL\n  AND status IN ('success','failure','cancelled')\nGROUP BY 1,2,3 ORDER BY sum(duration_ms) DESC NULLS LAST LIMIT 100",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Модель"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 235
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Контур"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 138
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Этап"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 188
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Сумма времени"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Медиана"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Подготовка моделей и фоновые вызовы",
+      "description": "Обработка учебных документов при старте и другие вызовы без сессии. Время подготовки общих данных учитывается отдельно от пользовательских запросов.",
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 24,
+        "h": 7
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT CASE WHEN model ~ '^[A-Za-z0-9._:-]{1,128}$' THEN model ELSE 'Не указана' END AS \"Модель\", CASE service WHEN 'gateway' THEN 'Демо' WHEN 'worker' THEN 'Обработчик' WHEN 'workspace' THEN 'Рабочая часть' ELSE 'Другое' END AS \"Контур\", CASE operation WHEN 'D17.verify' THEN 'Договор Д-17' WHEN 'project.summary' THEN 'Отчёт проекта' WHEN 'research.public' THEN 'Исследование' WHEN 'extract.entities' THEN 'Сущности' WHEN 'classify.status' THEN 'Статус факта' WHEN 'v1.cascade' THEN 'Уточнение статуса' WHEN 'v1.dossier' THEN 'Без выписки' WHEN 'v2.dossier' THEN 'С выпиской' ELSE CASE WHEN operation ~ '^[A-Za-z0-9._:-]{1,128}$' THEN operation WHEN operation LIKE '%/market/%' THEN 'Рынок' WHEN operation LIKE '%/deals/%' THEN 'Черновик сделки' ELSE 'Другое' END END AS \"Этап\",\n       count(*) AS \"Вызовы\", count(*) FILTER (WHERE status='failure') AS \"Ошибки\",\n       count(*) FILTER (WHERE status='cancelled') AS \"Отмены\",\n       sum(duration_ms) AS \"Сумма времени\",\n       percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms) AS \"Медиана\",\n       percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ms) AS \"p95\"\nFROM observability.events\nWHERE $__timeFilter(occurred_at) AND event_type='model.call' AND session_id IS NULL\n  AND status IN ('success','failure','cancelled')\nGROUP BY 1,2,3 ORDER BY sum(duration_ms) DESC NULLS LAST LIMIT 100",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Модель"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 235
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Контур"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 138
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Этап"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 188
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Сумма времени"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Медиана"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Вызовы моделей по запускам",
+      "description": "Последние 150 вызовов в сессиях. Для разбора одного отчёта используйте фильтр столбца «Запуск».",
+      "gridPos": {
+        "x": 0,
+        "y": 49,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT occurred_at AS \"Время\", CASE WHEN model ~ '^[A-Za-z0-9._:-]{1,128}$' THEN model ELSE 'Не указана' END AS \"Модель\", CASE operation WHEN 'D17.verify' THEN 'Договор Д-17' WHEN 'project.summary' THEN 'Отчёт проекта' WHEN 'research.public' THEN 'Исследование' WHEN 'extract.entities' THEN 'Сущности' WHEN 'classify.status' THEN 'Статус факта' WHEN 'v1.cascade' THEN 'Уточнение статуса' WHEN 'v1.dossier' THEN 'Без выписки' WHEN 'v2.dossier' THEN 'С выпиской' ELSE CASE WHEN operation ~ '^[A-Za-z0-9._:-]{1,128}$' THEN operation WHEN operation LIKE '%/market/%' THEN 'Рынок' WHEN operation LIKE '%/deals/%' THEN 'Черновик сделки' ELSE 'Другое' END END AS \"Этап\",\n       duration_ms AS \"Время работы\", CASE status WHEN 'success' THEN 'Готово' WHEN 'failure' THEN 'Ошибка' WHEN 'denied' THEN 'Отказ' WHEN 'queued' THEN 'В очереди' WHEN 'started' THEN 'В работе' WHEN 'cancelled' THEN 'Отмена' END AS \"Статус\", CASE WHEN error_code ~ '^[A-Za-z0-9._:-]{1,96}$' THEN error_code END AS \"Код\",\n       run_id::text AS \"Запуск\", session_id::text AS \"Сессия\"\nFROM observability.events\nWHERE $__timeFilter(occurred_at) AND event_type='model.call' AND session_id IS NOT NULL\n  AND status IN ('success','failure','cancelled')\nORDER BY occurred_at DESC LIMIT 150",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Время"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 174
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Модель"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 235
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Этап"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 188
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Время работы"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Статус"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 148
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Код"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 210
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Запуск"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 306
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Сессия"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 306
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Работа с документами",
+      "description": "Количество операций, включая повторные чтения и проверки. В рабочей части возможны загрузки, в демо доступны только учебные PDF. При раннем отказе тип файла может быть неизвестен.",
+      "gridPos": {
+        "x": 0,
+        "y": 57,
+        "w": 24,
+        "h": 7
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT CASE service WHEN 'gateway' THEN 'Демо' WHEN 'worker' THEN 'Обработчик' WHEN 'workspace' THEN 'Рабочая часть' ELSE 'Другое' END AS \"Контур\",\n       CASE event_type WHEN 'document.read' THEN 'Чтение' WHEN 'document.check' THEN 'Проверка' WHEN 'document.upload' THEN 'Загрузка' END AS \"Действие\",\n       CASE WHEN lower(document_type) IN ('pdf','xlsx','docx','pptx','txt') THEN upper(document_type) ELSE 'Не указан' END AS \"Тип\",\n       count(*) FILTER (WHERE status='success') AS \"Успешно\",\n       count(*) FILTER (WHERE status='failure') AS \"Ошибки\",\n       count(*) FILTER (WHERE status='denied') AS \"Отказы\",\n       count(*) FILTER (WHERE status='cancelled') AS \"Отмены\",\n       sum(document_size) FILTER (WHERE status='success' AND event_type='document.upload') AS \"Загружено\"\nFROM observability.events\nWHERE $__timeFilter(occurred_at) AND event_type IN ('document.upload','document.read','document.check')\n  AND status IN ('success','failure','denied','cancelled')\nGROUP BY 1,2,3 ORDER BY 1,2,3 LIMIT 100",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Контур"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 138
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Действие"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 176
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Загружено"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "Ошибки, отказы и отмены",
+      "description": "Последние 150 событий. У одной ошибки могут быть записи на нескольких этапах. Сопоставьте идентификаторы сессии, запроса и запуска.",
+      "gridPos": {
+        "x": 0,
+        "y": 64,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "SELECT occurred_at AS \"Время\", CASE service WHEN 'gateway' THEN 'Демо' WHEN 'worker' THEN 'Обработчик' WHEN 'workspace' THEN 'Рабочая часть' ELSE 'Другое' END AS \"Контур\",\n       CASE event_type WHEN 'document.upload' THEN 'Загрузка' WHEN 'document.check' THEN 'Проверка документа'\n         WHEN 'document.read' THEN 'Чтение' WHEN 'report.generate' THEN 'Подготовка отчёта'\n         WHEN 'report.export' THEN 'Экспорт' WHEN 'report.submit' THEN 'Заявка на отчёт'\n         WHEN 'model.call' THEN 'Вызов модели' WHEN 'stage.check' THEN 'Этап проверки'\n         WHEN 'http.request' THEN 'Запрос' WHEN 'session.open' THEN 'Открытие сессии'\n         WHEN 'telemetry.error' THEN 'Запись метрик' ELSE 'Другое' END AS \"Действие\",\n       CASE status WHEN 'success' THEN 'Готово' WHEN 'failure' THEN 'Ошибка' WHEN 'denied' THEN 'Отказ' WHEN 'queued' THEN 'В очереди' WHEN 'started' THEN 'В работе' WHEN 'cancelled' THEN 'Отмена' END AS \"Статус\", CASE WHEN error_code ~ '^[A-Za-z0-9._:-]{1,96}$' THEN error_code END AS \"Код\", http_status AS \"HTTP\",\n       CASE operation WHEN 'D17.verify' THEN 'Договор Д-17' WHEN 'project.summary' THEN 'Отчёт проекта' WHEN 'research.public' THEN 'Исследование' WHEN 'extract.entities' THEN 'Сущности' WHEN 'classify.status' THEN 'Статус факта' WHEN 'v1.cascade' THEN 'Уточнение статуса' WHEN 'v1.dossier' THEN 'Без выписки' WHEN 'v2.dossier' THEN 'С выпиской' ELSE CASE WHEN operation ~ '^[A-Za-z0-9._:-]{1,128}$' THEN operation WHEN operation LIKE '%/market/%' THEN 'Рынок' WHEN operation LIKE '%/deals/%' THEN 'Черновик сделки' ELSE 'Другое' END END AS \"Этап\", session_id::text AS \"Сессия\", run_id::text AS \"Запуск\", request_id::text AS \"Запрос\"\nFROM observability.events\nWHERE $__timeFilter(occurred_at) AND status IN ('failure','denied','cancelled')\nORDER BY occurred_at DESC LIMIT 150",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Время"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 174
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Контур"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 138
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Действие"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 176
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Статус"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 148
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Код"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 210
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HTTP"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 78
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Этап"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 188
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Сессия"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 306
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Запуск"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 306
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Запрос"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 306
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "table",
+      "title": "Договор Д-17. Проверка до и после выписки",
+      "description": "Последние 30 успешных расчётов по учебной сделке. Прочерк означает отсутствие записи по версии. Открытие готового примера в выборку не входит.",
+      "gridPos": {
+        "x": 0,
+        "y": 73,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mma-audit"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mma-audit"
+          },
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true,
+          "rawSql": "WITH recent AS (\n  SELECT first_event, session_id, run_id\n  FROM observability.runs\n  WHERE $__timeFilter(first_event) AND service='gateway' AND operation='D17.verify' AND status='success'\n  ORDER BY first_event DESC LIMIT 30\n), checks AS (\n  SELECT r.first_event, r.session_id, r.run_id, f.edition, f.topic,\n         CASE f.verdict WHEN 'confirmed' THEN 'Подтверждено'\n              WHEN 'unconfirmed' THEN 'Нет подтверждения' WHEN 'planned' THEN 'План'\n              WHEN 'conflict' THEN 'Противоречие' ELSE 'Не определено' END AS verdict\n  FROM recent r JOIN observability.findings f ON f.run_id=r.run_id\n  WHERE f.edition IN (1,2) AND f.topic IN ('delivery','payment','plan')\n)\nSELECT first_event AS \"Начало\", CASE topic WHEN 'delivery' THEN 'Поставка' WHEN 'payment' THEN 'Оплата' WHEN 'plan' THEN 'Следующая поставка' END AS \"Проверка\",\n       max(verdict) FILTER (WHERE edition=1) AS \"Без выписки\",\n       max(verdict) FILTER (WHERE edition=2) AS \"С выпиской\",\n       session_id::text AS \"Сессия\", run_id::text AS \"Запуск\"\nFROM checks\nGROUP BY first_event, session_id, run_id, topic\nORDER BY first_event DESC, run_id, topic",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Начало"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 174
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Сессия"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 306
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Запуск"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 306
+              },
+              {
+                "id": "custom.filterable",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    }
+  ]
+}

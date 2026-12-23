@@ -101,10 +101,12 @@ locals {
     image       = "mma-expert-gateway:${var.release}"
     pull_policy = "never"
     ports       = ["127.0.0.1:${local.port}:8080"]
-    networks    = ["edge", "analysis"]
+    networks    = concat(["edge", "analysis"], var.persistent ? ["storage"] : [])
+    depends_on  = { for key, wait in { db = "service_healthy", redis = "service_healthy", provision = "service_completed_successfully" } : key => { condition = wait } if var.persistent }
+    secrets     = var.persistent ? local.gateway_secrets : []
     cpus        = 1.5
     mem_limit   = "768m"
-    environment = {
+    environment = merge({
       DEMO_MODEL             = var.model
       DEMO_ORIGIN            = local.origin
       DEMO_SECURE_COOKIE     = tostring(local.public)
@@ -119,7 +121,7 @@ locals {
       DEMO_QUEUE             = "4"
       DEMO_TIMEOUT_SECONDS   = "210"
       JAVA_TOOL_OPTIONS      = "-XX:MaxRAMPercentage=65 -XX:ActiveProcessorCount=2"
-    }
+    }, { for k, v in local.persistent_environment : k => v if var.persistent })
   })
   worker = merge(local.common, {
     image       = "mma-expert-worker:${var.release}"
@@ -174,9 +176,10 @@ locals {
   }
   stack = {
     name     = "mma-expert-${var.target}"
-    services = merge({ gateway = local.gateway }, { for k, v in local.bridge : k => v if var.live })
-    networks = { edge = {}, analysis = { internal = true } }
-    volumes  = { for k in ["bus"] : k => {} if var.live }
+    services = merge({ gateway = local.gateway }, { for k, v in local.bridge : k => v if var.live }, { for k, v in local.databases : k => v if var.persistent })
+    secrets  = { for name in local.all_secrets : name => { file = "../credentials/${name}" } if var.persistent }
+    networks = merge({ edge = {}, analysis = { internal = true } }, { for k, v in { storage = { internal = true }, localdb = {} } : k => v if var.persistent })
+    volumes  = { for k in concat(var.live ? ["bus"] : [], var.persistent ? ["db_data", "object_data", "redis_data"] : []) : k => {} }
   }
 }
 
@@ -216,5 +219,5 @@ resource "local_file" "ingress" {
 }
 
 output "profile" {
-  value = { origin = local.origin, port = local.port, release = var.release, live = var.live, model = var.model, revision = var.revision, gliner = var.gliner, nli = var.nli, concurrency = var.concurrency }
+  value = { prepare_reader = var.persistent, persistent = var.persistent, origin = local.origin, port = local.port, release = var.release, live = var.live, model = var.model, revision = var.revision, gliner = var.gliner, nli = var.nli, concurrency = var.concurrency }
 }
