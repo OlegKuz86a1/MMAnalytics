@@ -8,6 +8,8 @@ import java.time.Duration;
 import java.util.Map;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseCookie;
@@ -26,23 +28,17 @@ class DemoController {
     private final DemoSessions sessions;
     private final LocalWorker worker;
     private final AnalysisReport example;
+    private final ReportVault vault;
 
-    DemoController(DemoSettings settings, DemoSessions sessions, LocalWorker worker, ObjectMapper mapper)
+    DemoController(DemoSettings settings, DemoSessions sessions, LocalWorker worker, ObjectMapper mapper, ObjectProvider<ReportVault> vault)
             throws IOException {
         this.settings = settings;
         this.sessions = sessions;
         this.worker = worker;
+        this.vault = vault.getIfAvailable();
         try (var stream = new ClassPathResource("demo/example.json").getInputStream()) {
             this.example = mapper.readValue(stream, AnalysisReport.class);
         }
-    }
-
-    private String address(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Real-IP");
-        if (settings.trustProxy() && forwarded != null && forwarded.matches("[0-9a-fA-F.:]{2,45}")) {
-            return forwarded;
-        }
-        return request.getRemoteAddr();
     }
 
     private String token(HttpServletRequest request) {
@@ -63,7 +59,12 @@ class DemoController {
 
     @GetMapping("/health")
     ResponseEntity<?> health() {
-        boolean ready = !settings.live() || worker.ready();
+        boolean ready;
+        try {
+            ready = sessions.storageReady() && (!settings.live() || worker.ready());
+        } catch (RuntimeException e) {
+            ready = false;
+        }
         return ResponseEntity.status(ready ? 200 : 503)
                 .body(Map.of("ready", ready, "liveEnabled", settings.live(),
                         "model", settings.model(), "busy", sessions.busy()));
@@ -76,7 +77,7 @@ class DemoController {
 
     @PostMapping("/api/demo/session")
     ResponseEntity<DemoSessions.View> open(HttpServletRequest request) {
-        var opened = sessions.open(token(request), address(request));
+        var opened = sessions.open(token(request), RequestAudit.address(settings, request));
         var response = ResponseEntity.ok();
         if (opened.created()) {
             response.header(HttpHeaders.SET_COOKIE, sessionCookie(opened.token(), settings.lifetime()));
@@ -93,7 +94,7 @@ class DemoController {
 
     @PostMapping("/api/demo/run")
     ResponseEntity<DemoSessions.View> run(HttpServletRequest request) {
-        return ResponseEntity.accepted().body(sessions.submit(token(request), address(request)));
+        return ResponseEntity.accepted().body(sessions.submit(token(request), RequestAudit.address(settings, request)));
     }
 
     @GetMapping("/api/demo/example")
@@ -103,11 +104,17 @@ class DemoController {
     }
 
     @GetMapping("/api/demo/documents/{id:[1-4]}")
-    ResponseEntity<Resource> document(@PathVariable String id, HttpServletRequest request) {
+    ResponseEntity<Resource> document(@PathVariable String id, HttpServletRequest request) throws IOException {
         sessions.authorize(token(request));
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"D17-" + id + ".pdf\"")
-                .body(new ClassPathResource("demo/" + id + ".pdf"));
+                .body(vault == null ? new ClassPathResource("demo/" + id + ".pdf")
+                        : new ByteArrayResource(vault.document(id)));
+    }
+
+    @ExceptionHandler({IOException.class, org.springframework.dao.DataAccessException.class})
+    ResponseEntity<?> unavailable() {
+        return ResponseEntity.status(503).body(Map.of("message", "Хранилище временно недоступно."));
     }
 
     @ExceptionHandler(ResponseStatusException.class)

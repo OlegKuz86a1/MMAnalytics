@@ -11,6 +11,7 @@ from osint_agent.pitchdeck.reader import normalize_quote, passages, verified_tex
 from pydantic import BaseModel, ConfigDict, Field
 
 from .research import ACHIEVED_THRESHOLD, QUANTITY, ROUTING_THRESHOLD
+from .telemetry import InvalidEvidence, measure
 
 CASE = Path(__file__).resolve().parents[1] / "gateway/src/main/resources/demo"
 TOPICS = ("delivery", "payment", "plan")
@@ -39,10 +40,6 @@ STATUS_TASK = (
 )
 
 
-class InvalidEvidence(ValueError):
-    pass
-
-
 class Finding(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     source: int = Field(ge=1, le=4)
@@ -52,7 +49,10 @@ class Finding(BaseModel):
 
 
 def load_documents(directory=CASE):
-    files = [(f"{i}.pdf", (directory / f"{i}.pdf").read_bytes()) for i in range(1, 5)]
+    files = []
+    for i in range(1, 5):
+        with measure("pdf.read", event_type="document.check", source=i):
+            files.append((f"{i}.pdf", (directory / f"{i}.pdf").read_bytes()))
     docs, _ = prepare([], files[:3])
     docs, _ = prepare(docs, files[3:])
     texts = {
@@ -209,23 +209,32 @@ def validate(topic, item, docs):
 def version_result(version, docs, raw):
     if not isinstance(raw, dict) or set(raw) != set(TOPICS):
         raise InvalidEvidence("Соблюдай структуру JSON.")
-    items = [validate(k, Finding.model_validate(raw[k]), docs) for k in TOPICS]
+    items = []
+    for topic in TOPICS:
+        source = raw[topic].get("source") if isinstance(raw[topic], dict) else None
+        with measure(f"v{version}.{topic}", event_type="document.check", source=source):
+            items.append(validate(topic, Finding.model_validate(raw[topic]), docs))
     request = ""
     if items[1]["status"] == "unconfirmed":
         request = "Запросить документ о зачислении средств с номером договора, суммой и датой."
     return {"version": version, "items": items, "request": request}
 
 
-async def apply_cascade(ask, labels):
+async def apply_cascade(ask, labels, version=1):
     routed = {f"f{i}": c for i, (c, label) in enumerate(labels.items()) if label is None}
     if not routed:
         return labels
     choices = {"type": "string", "enum": ["achieved", "not_confirmed"]}
-    raw = await ask(
-        STATUS_TASK,
-        {k: asdict(c) for k, c in routed.items()},
-        object_schema(dict.fromkeys(routed, choices)),
-    )
+    sources = {c.source for c in routed.values()}
+    with measure(
+        f"v{version}.cascade", event_type="model.call",
+        source=next(iter(sources)) if len(sources) == 1 else None
+    ):
+        raw = await ask(
+            STATUS_TASK,
+            {k: asdict(c) for k, c in routed.items()},
+            object_schema(dict.fromkeys(routed, choices)),
+        )
     if (
         not isinstance(raw, dict)
         or set(raw) != set(routed)
@@ -241,18 +250,22 @@ async def analyze(ask, documents, entities, labels):
     for version, count in [(1, 3), (2, 4)]:
         docs = {k: v for k, v in documents.items() if k <= count}
         new = {c: v for c, v in labels.items() if c.source in docs and c not in resolved}
-        resolved.update(await apply_cascade(ask, new))
+        resolved.update(await apply_cascade(ask, new, version))
         evidence = {
             "documents": docs,
             "entities": {k: v for k, v in entities.items() if k in docs},
             "document_status": [asdict(c) | {"label": value} for c, value in resolved.items()],
         }
         try:
-            raw = await ask(PROMPT, evidence, schema(docs))
-            result = version_result(version, docs, raw)
+            with measure(f"v{version}.dossier", event_type="model.call"):
+                raw = await ask(PROMPT, evidence, schema(docs))
+            with measure(f"v{version}.validate"):
+                result = version_result(version, docs, raw)
         except ValueError as exc:
             note = str(exc) if isinstance(exc, InvalidEvidence) else "Проверь структуру ответа."
-            raw = await ask(PROMPT + " " + note, evidence, schema(docs))
-            result = version_result(version, docs, raw)
+            with measure(f"v{version}.retry", event_type="model.call"):
+                raw = await ask(PROMPT + " " + note, evidence, schema(docs))
+            with measure(f"v{version}.revalidate"):
+                result = version_result(version, docs, raw)
         versions.append(result)
     return versions
