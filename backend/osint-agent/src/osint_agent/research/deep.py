@@ -11,6 +11,7 @@ from osint_agent.market.providers.exa_search import ExaSearchProvider
 from osint_agent.market.providers.tavily_search import TavilySearchProvider
 from osint_agent.market.research_budget import ResearchBudget
 
+from . import search_session
 from .collector import dated
 from .memo_sources import source_url
 
@@ -75,14 +76,35 @@ def follow_up(t, year):
 
 
 async def fetch(client, keys, lang, text):
-    if lang == "ru" and keys.get("TAVILY_API_KEY"):
-        provider = TavilySearchProvider(
-            api_key=keys["TAVILY_API_KEY"], search_depth="basic", client=client
+    """Retry the same public request once with Exa. Never retry a successful empty search."""
+    tavily = keys.get("TAVILY_API_KEY") if lang == "ru" else None
+    exa = keys.get("EXA_API_KEY")
+    run = search_session.current()
+
+    async def fetch_one(provider, key):
+        if run is None:
+            return await _page(provider, text)
+        return await run.lookup(provider.name, key, text, lambda: _page(provider, text))
+
+    if tavily:
+        primary = TavilySearchProvider(api_key=tavily, search_depth="basic", client=client)
+        first = await fetch_one(primary, tavily)
+        if not exa or first["status"] not in {"error", "unavailable", "rate_limited"}:
+            return first
+        if run:
+            run.counts["fallback"] += 1
+        second = await fetch_one(ExaSearchProvider(api_key=exa, client=client), exa)
+        return dict(
+            second,
+            fallback_from=primary.name,
+            fallback_reason=first.get("error_code") or first["status"],
         )
-    elif keys.get("EXA_API_KEY"):
-        provider = ExaSearchProvider(api_key=keys["EXA_API_KEY"], client=client)
-    else:
-        return {"status": "not_configured", "items": [], "provider": "none"}
+    if exa:
+        return await fetch_one(ExaSearchProvider(api_key=exa, client=client), exa)
+    return {"status": "not_configured", "items": [], "provider": "none"}
+
+
+async def _page(provider, text):
     try:
         page = await provider.search(text, filters={"research_text": True}, budget=9)
     except (httpx.HTTPError, ValueError, TypeError):
@@ -90,6 +112,7 @@ async def fetch(client, keys, lang, text):
     return dict(
         provider=provider.name,
         status=page.status.value,
+        **({"error_code": page.error_code} if page.error_code else {}),
         items=[
             {k: item.get(k) for k in ("url", "title", "passage", "document_text", "published_date")}
             for item in page.items[:9]

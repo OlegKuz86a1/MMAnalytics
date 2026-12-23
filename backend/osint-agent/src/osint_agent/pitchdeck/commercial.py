@@ -424,7 +424,10 @@ async def evaluate(rec, docs, intel, items, pages, model, progress):
         for x in (rec.get("verification") or {}).get("competitor", [])
         if any(v.get("state") == "different" for v in (x.get("fit") or {}).get("axes", {}).values())
     }
+    from . import review_parallel
+
     results = []
+    candidates = []
     fresh = 0
     deadline = time.monotonic() + 245
     for host, sources in pages.items():
@@ -446,6 +449,12 @@ async def evaluate(rec, docs, intel, items, pages, model, progress):
             if fresh >= 4 or not any(deep.relevance(topic, r["quote"]) >= 0.5 for r in refs):
                 continue
             fresh += 1
+        candidates.append((host, seed, refs))
+
+    async def inspect_supplier(candidate):
+        host, seed, refs = candidate
+        if time.monotonic() >= deadline:
+            return None
         progress(f"Сверяю покупателей и условия поставки на сайте {host}")
         facts = await ds.limited(
             compare,
@@ -457,6 +466,12 @@ async def evaluate(rec, docs, intel, items, pages, model, progress):
             seconds=min(65, max(1, deadline - time.monotonic())),
             default={},
         )
+        return host, seed, facts
+
+    for outcome in await review_parallel.ordered(candidates, inspect_supplier):
+        if outcome is None:
+            continue
+        host, seed, facts = outcome
         if not seed and facts.get("product", {}).get("state") != "same":
             continue
         base = prior.get(host) or {}

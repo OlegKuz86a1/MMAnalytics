@@ -11,9 +11,16 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from ..pitchdeck import checkpoints, orchestrator
+from ..pitchdeck import (
+    checkpoints,
+    company_knowledge,
+    identity_review,
+    investment,
+    investment_sections,
+    orchestrator,
+    workflow,
+)
 from ..pitchdeck import documents as d
-from ..pitchdeck import company_knowledge, investment, investment_sections, workflow
 from ..pitchdeck import project as p
 from ..pitchdeck.ingest import DeckReadError
 from ..pitchdeck.llm import LocalLLMError
@@ -128,6 +135,7 @@ def analyst_report(report):
         return {k: v for k, v in value.items() if k != "benchmark"}
 
     view = {**public_section(report), "sections": sections}
+    view.pop("slide_reading", None)
     view.pop("editorial", None)
     view.pop("underwriting", None)
     view.pop("agent_review", None)
@@ -186,6 +194,13 @@ async def session(key: str):
         if report.get("investment") and report.get("finance"):
             report["investment"]["finance"] = report["finance"]
 
+    if report and not stale:
+        from ..pitchdeck import visual_evidence
+        reading = visual_evidence.load(folder, report, docs)
+        if reading:
+            visual_evidence.add_to_report(report, reading)
+    if report and not stale and not report.get("finance_only"):
+        identity_review.view(folder, rec["result"], rec.get("verification"), report)
     if report and not stale and (folder / company_knowledge.FILE).is_file():
         report["knowledge_id"] = key
     return dict(
@@ -198,6 +213,33 @@ async def session(key: str):
         error=d.load(folder / "project-error.json", ""),
         stale=stale,
     )
+
+
+class IdentitySelection(BaseModel):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    inn: str = Field(pattern=r"^(?:[0-9]{10})?$")
+
+
+@router.post("/{key}/recipient")
+async def select_recipient(key: str, choice: IdentitySelection):
+    import httpx
+
+    key = api._valid_id(key)
+    with lock(key, "Сверяем реквизиты"):
+        rec, folder, docs = await context(key)
+        summary = d.load(folder / "summary.json", {})
+        if (not summary or summary.get("finance_only")
+                or not p.matches_snapshot(summary, docs, rec.get("verification"))):
+            raise HTTPException(409, "Изменились материалы проекта. Обновите отчёт.")
+        try:
+            return await identity_review.decide(
+                folder, rec["result"], rec.get("verification"), summary,
+                choice.revision, choice.inn, api.v.credentials()["CHECKO_API_KEY"],
+            )
+        except (ValueError, KeyError, httpx.HTTPError):
+            raise HTTPException(
+                409, "Выбор не сохранён. Обновите отчёт и проверьте реквизиты в Чеко."
+            ) from None
 
 
 def attachment(docs, number, sha):
@@ -331,6 +373,8 @@ async def generate(key, rec, folder, docs):
                 progress("Проверяем финансовые показатели и сценарии")
                 await _add_finance(key, folder, report, docs, client)
                 knowledge = None
+                if report.get("finance_only") or report.get("comparison"):
+                    await orchestrator.visual_stage(folder, report, docs, rec, client, progress)
                 if not report.get("finance_only") and not report.get("comparison"):
                     paths = [original_path(folder, doc, i) for i, doc in enumerate(docs, 1)]
                     packet = await orchestrator.investigate(client, rec, docs, report, paths, progress)

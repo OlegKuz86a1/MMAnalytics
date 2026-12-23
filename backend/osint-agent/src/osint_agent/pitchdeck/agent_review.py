@@ -7,8 +7,9 @@ from collections import Counter
 from pathlib import Path
 
 from ..editorial import for_reader
-from . import cross_review, eis_summary, investment_case
+from . import cross_review, eis_summary, investment_case, review_contracts, review_flow
 from . import underwriting as u
+from .checkpoints import checkpoint
 from .discovery import INT, STRING, fields
 from .project_form import fingerprint
 from .proof_tools import Tools, collect
@@ -93,10 +94,12 @@ class Analyst:
     async def run(self, tools, client, docs, check, report, path, progress):
         if not investment_case.valid(scope(report, check)):
             report.pop("underwriting", None)
-            from .checkpoints import checkpoint
             result = await checkpoint(
-                "analysis", [u.binding(scope(report, check)), u.VERSION, u.RULES],
-                lambda: u.evaluate(client, docs, check, report, path, progress), usable=bool)
+                "analysis",
+                [u.binding(scope(report, check)), u.VERSION, u.RULES],
+                lambda: u.evaluate(client, docs, check, report, path, progress),
+                usable=bool,
+            )
             if result:
                 report["underwriting"] = result
         financials = tools.search("analyst", "accounts", limit=24)
@@ -270,7 +273,10 @@ class Verifier:
         checks = {}
         candidates = {}
         for i, k in enumerate(pools, 1):
-            item = checked(tools, k, drafts.get(k) or {}, pools[k])
+            raw = drafts.get(k) or {}
+            if review_contracts.references(raw, pools[k]) is None:
+                continue
+            item = checked(tools, k, raw, pools[k])
             if item:
                 candidates[i] = (k, item)
                 sources = tools.read("verifier", item["refs"])
@@ -296,9 +302,10 @@ class Verifier:
                 record,
                 fields(result={"type": "string", "enum": ["supported", "conflict", "unclear"]}),
             )
-            if decision.get("result") == "supported":
+            result = review_contracts.verdict(decision)
+            if result == "supported":
                 audit["accepted"].append(number)
-            if decision.get("result") == "conflict":
+            if result == "conflict":
                 audit["contradicted"].append(number)
         self.audit = dict(
             result=audit,
@@ -317,84 +324,130 @@ class Verifier:
         }
 
 
+class Review:
+    """Same five roles in either engine. A rejected draft gets at most one revision."""
+
+    def __init__(self, client, docs, check, report, path, progress):
+        self.client, self.docs, self.check = client, docs, check
+        self.report, self.path, self.progress = report, path, progress
+        self.ready = False
+        self.revisions = {}
+        self.audits = []
+
+    async def researcher(self, state=None):
+        self.progress("Собираю доказательства по проекту")
+        self.research = Researcher(self.docs, self.check, self.report)
+        self.tools = self.research.tools
+        self.rows = list(self.tools.rows.values())
+        self.cached = investment_case.valid(scope(self.report, self.check))
+        return {}
+
+    async def analyst(self, state=None):
+        self.progress("Сопоставляю данные проекта и внешних источников")
+        self.pools = await Analyst().run(
+            self.tools, self.client, self.docs, self.check, self.report, self.path, self.progress
+        )
+        self.data = scope(self.report, self.check)
+        self.ready = investment_case.valid(self.data)
+        return {"ready": self.ready}
+
+    async def critic(self, state=None):
+        self.progress("Проверяю возражения и ищу недостающие доказательства")
+
+        async def challenge():
+            issues = await Critic().run(self.client, self.research, self.pools)
+            return issues, self.pools
+
+        self.issues, self.pools = await checkpoint(
+            "critic", [self.rows, self.pools, RULES], challenge
+        )
+        return {}
+
+    async def writer(self, state=None):
+        self.progress("Готовлю выводы по финансам и спросу")
+        self.drafts = await checkpoint(
+            "writer",
+            [self.rows, self.pools, self.issues, RULES, for_reader(RULES["writer"])],
+            lambda: Writer().run(self.client, self.tools, self.pools, self.issues),
+        )
+        return {}
+
+    async def verifier(self, state=None):
+        self.progress("Сверяю выводы с документами и реестрами")
+        self.judge = Verifier(self.issues)
+        self.lines = await self.judge.run(self.client, self.tools, self.pools, self.drafts)
+        self.audits.append(self.judge.audit)
+        self.retry = {k: ids for k, ids in self.pools.items() if k not in self.lines}
+        return {"retry": bool(self.retry)}
+
+    async def revision(self, state=None):
+        self.progress("Повторно сверяю неподтверждённые формулировки")
+        self.revisions = await u.safe(
+            request,
+            self.client,
+            "revise",
+            {k: render(self.tools.read("writer", ids)) for k, ids in self.retry.items()},
+            fields(**dict.fromkeys(self.retry, DRAFT)),
+        )
+        return {}
+
+    async def recheck(self, state=None):
+        self.lines.update(await self.judge.run(self.client, self.tools, self.retry, self.revisions))
+        self.audits.append(self.judge.audit)
+        return {"retry": False}
+
+    async def compare(self, state=None):
+        self.extra = {}
+        if isinstance(self.client, u.LocalTextClient):
+            try:
+                more, self.extra = await asyncio.wait_for(
+                    cross_review.review(self.client, self.research, self.progress),
+                    timeout=cross_review.REVIEW_SECONDS,
+                )
+                self.lines.update(more)
+            except (TimeoutError, asyncio.TimeoutError):
+                self.extra = {"outcomes": dict.fromkeys(cross_review.TOPICS, "unavailable")}
+        return {}
+
+    def packet(self):
+        if not self.ready:
+            return None
+        steps = dict(
+            researcher=len(self.rows),
+            analyst=len(self.report["underwriting"]["sections"]),
+            critic=len(self.issues) + len(self.extra.get("issues", {})),
+            writer=len(self.drafts.keys() | self.revisions.keys())
+            + len(self.extra.get("tasks", {})),
+            verifier=len(self.lines),
+        )
+        self.report["agent_review"] = dict(
+            binding=binding(self.data),
+            policy=fingerprint([for_reader(RULES["writer"]), RULES, cross_review.VERSION]),
+            cross_binding=cross_binding(self.data),
+            outcomes=self.extra.get("outcomes", {}),
+            steps=steps,
+            lines=self.lines,
+            counts=dict(Counter(r["kind"] for r in self.rows)),
+            digest=fingerprint(self.rows),
+            cached=self.cached,
+        )
+        return dict(
+            rows=self.rows,
+            trace=self.tools.calls,
+            cross_review=self.extra,
+            issues=self.issues,
+            drafts=self.drafts,
+            audits=self.audits,
+            revisions=self.revisions,
+            claims=review_contracts.claim_records(self.rows),
+        )
+
+
 async def run(client, docs, check, report, path, progress):
     """Reuse only a source-bound, unedited assessment. Never use an earlier memo as evidence."""
-    from .checkpoints import checkpoint
-
     model = getattr(client, "model", None)
     if isinstance(model, str) and model != "qwen4":
         raise ValueError("Only the shared qwen4 model is enabled for project agents")
-    progress("Собираю доказательства по проекту")
-    research = Researcher(docs, check, report)
-    tools = research.tools
-    rows = list(tools.rows.values())
-    cached = investment_case.valid(scope(report, check))
-    progress("Сопоставляю данные проекта и внешних источников")
-    pools = await Analyst().run(tools, client, docs, check, report, path, progress)
-    data = scope(report, check)
-    if not investment_case.valid(data):
-        return None
-    progress("Проверяю возражения и ищу недостающие доказательства")
-    async def challenge():
-        issues = await Critic().run(client, research, pools)
-        return issues, pools
-
-    issues, pools = await checkpoint("critic", [rows, pools, RULES], challenge)
-    progress("Готовлю выводы по финансам и спросу")
-    drafts = await checkpoint("writer", [rows, pools, issues, RULES],
-                              lambda: Writer().run(client, tools, pools, issues))
-    progress("Сверяю выводы с документами и реестрами")
-    verifier = Verifier(issues)
-    lines = await verifier.run(client, tools, pools, drafts)
-    audits = [verifier.audit]
-    retry = {k: ids for k, ids in pools.items() if k not in lines}
-    revisions = {}
-    if retry:
-        progress("Повторно сверяю неподтверждённые формулировки")
-        revisions = await u.safe(
-            request,
-            client,
-            "revise",
-            {k: render(tools.read("writer", ids)) for k, ids in retry.items()},
-            fields(**dict.fromkeys(retry, DRAFT)),
-        )
-        lines.update(await verifier.run(client, tools, retry, revisions))
-        audits.append(verifier.audit)
-    # Keep the original assessment if the optional second pass times out.
-    extra = {}
-    if isinstance(client, u.LocalTextClient):
-        try:
-            more, extra = await asyncio.wait_for(
-                cross_review.review(client, research, progress), timeout=cross_review.REVIEW_SECONDS
-            )
-            lines.update(more)
-        except (TimeoutError, asyncio.TimeoutError):
-            extra = {"outcomes": dict.fromkeys(cross_review.TOPICS, "unavailable")}
-    steps = dict(
-        researcher=len(rows),
-        analyst=len(report["underwriting"]["sections"]),
-        critic=len(issues) + len(extra.get("issues", {})),
-        writer=len(drafts.keys() | revisions.keys()) + len(extra.get("tasks", {})),
-        verifier=len(lines),
-    )
-    review = dict(
-        binding=binding(data),
-        policy=fingerprint([for_reader(RULES["writer"]), RULES, cross_review.VERSION]),
-        cross_binding=cross_binding(data),
-        outcomes=extra.get("outcomes", {}),
-        steps=steps,
-        lines=lines,
-        counts=dict(Counter(r["kind"] for r in rows)),
-        digest=fingerprint(rows),
-        cached=cached,
-    )
-    report["agent_review"] = review
-    return dict(
-        rows=rows,
-        trace=tools.calls,
-        cross_review=extra,
-        issues=issues,
-        drafts=drafts,
-        audits=audits,
-        revisions=revisions,
-    )
+    job = Review(client, docs, check, report, path, progress)
+    await review_flow.run(job)
+    return job.packet()

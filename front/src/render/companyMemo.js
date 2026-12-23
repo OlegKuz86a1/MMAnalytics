@@ -1,3 +1,4 @@
+import {slideFindings} from './slideFindings.js';
 import {companySummary,marketSummary,contracts,supplySummary} from './reportEvidence.js';
 
 function table(head,body){
@@ -18,7 +19,7 @@ export function companyMemo(report,cite,{indexHTML,mark,esc,decimal,finance,fina
   const subtopics=new Map([['players','Конкуренты'],['ai','ИИ и платформы'],['exit','Выход инвестора']]);
   const index=topics.flatMap(c=>[[c.id,c.title,c.score],...c.lines.filter(x=>subtopics.has(x.topic)).map(x=>[x.topic,subtopics.get(x.topic)]),...(c.id==='market'&&Array.isArray(c.alternatives)&&!c.lines.some(x=>x.topic==='players')?[['players','Конкуренты']]:[]),...(c.id==='business'&&financial?.research_method?[['project-finance',financial.title,financial.score]]:[])]);
   const nav=indexHTML([
-    ['Проект',[['top','Сведения о компании'],['position','Вывод по проекту'],['metrics','Показатели'],['balance','За и против']]],
+    ['Проект',[['top','Сведения о компании'],['position','Вывод по проекту'],['metrics','Показатели'],...(report.visual?[['visual','Данные со слайдов']]:[]),['balance','За и против']]],
     ['Анализ',index],['Решение',closing]
   ],b.automatic);
   const card=x=>`<article>${x.title?`<h4>${esc(x.title)}</h4>`:''}<p>${esc(x.text)}</p>${cite(x)}</article>`;
@@ -83,6 +84,7 @@ export function companyMemo(report,cite,{indexHTML,mark,esc,decimal,finance,fina
     <section data-im-target="metrics" tabindex="-1"><h3>Ключевые показатели</h3>
       ${b.metrics.length?table(['Показатель','Значение','Ориентир','Вывод'],b.metrics.map(metric)):'<p>Нет показателей с источниками.</p>'}
     </section>
+    ${slideFindings(report.visual,cite,esc)}
     <section data-im-target="balance" tabindex="-1"><h3>Аргументы за и против вложения</h3>
       <div class="im-reasons"><div><h4>Сильные стороны</h4>${cards(b.strengths)}</div>
       <div><h4>Слабые стороны</h4>${cards(b.weaknesses)}</div></div>

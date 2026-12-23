@@ -122,10 +122,13 @@ async def fake(path, client, **kw):
 def wait(client, url, version):
     for _ in range(100):
         r = client.get(url)
-        if r.status_code == 200 and (
-            not version or (r.json()["report"] or {}).get("version") == version
-        ):
-            return r.json()
+        if r.status_code == 200:
+            data = r.json()
+            # A version is visible during publication, before the editing lock is released.
+            if not version or (
+                (data["report"] or {}).get("version") == version and not data["state"]
+            ):
+                return data
         time.sleep(0.03)
     raise AssertionError(r.text[:200])
 

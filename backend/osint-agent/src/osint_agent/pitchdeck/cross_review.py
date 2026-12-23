@@ -8,7 +8,9 @@ import re
 from pathlib import Path
 
 from ..editorial import for_reader
+from . import review_contracts, review_parallel
 from . import underwriting as u
+from .checkpoints import checkpoint
 from .discovery import INT, STRING, fields, flatten
 from .project_form import fingerprint
 
@@ -68,7 +70,7 @@ def analyst(tools):
     return pools
 
 
-async def ask(client, stage, items, shape, *, retry=False):
+async def ask(client, stage, items, shape, *, retry=False, split=False):
     if not items:
         return {}
     rule = RULES[stage] + (" " + RULES["retry"] if retry else "")
@@ -87,10 +89,40 @@ async def ask(client, stage, items, shape, *, retry=False):
     if len(prompt) > 12500 and len(items) > 1:
         half = len(items) // 2
         groups = list(items.items())
-        first = await ask(client, stage, dict(groups[:half]), shape, retry=retry)
-        return first | await ask(client, stage, dict(groups[half:]), shape, retry=retry)
-    result = await u.safe(u.query, client, prompt, fields(**dict.fromkeys(items, shape)), 1350)
-    return {k: x for k, x in (result or {}).items() if k in items and isinstance(x, dict)}
+
+        # Do not multiply concurrency for recursive splits.
+        async def partition(group):
+            return await ask(client, stage, dict(group), shape, retry=retry, split=True)
+
+        if split:
+            first = await partition(groups[:half])
+            return first | await partition(groups[half:])
+        first, second = await review_parallel.ordered([groups[:half], groups[half:]], partition)
+        return first | second
+    schema = fields(**dict.fromkeys(items, shape))
+
+    async def generate():
+        return await u.safe(u.query, client, prompt, schema, 1350)
+
+    if stage in {"writer", "compare", "critic"}:
+        # Keep independent vetoes live, including checks of previously generated text.
+        group = fingerprint([list(items), retry])[:16]
+        result = await checkpoint(
+            f"cross.{stage}.{group}",
+            [prompt, schema, 1350, VERSION],
+            generate,
+            usable=lambda x: review_contracts.validated_batch(stage, x, items),
+            reusable=True,
+        )
+    else:
+        result = await generate()
+    if not isinstance(result, dict):
+        return {}
+    return {
+        k: x
+        for k, x in result.items()
+        if k in items and review_contracts.validated_batch(stage, {k: x}, [k])
+    }
 
 
 async def critique(client, research, pools):
@@ -265,7 +297,7 @@ async def write_and_verify(client, tools, tasks, previous=None, paired=False):
     verdicts = await ask(client, "verifier", checks, CHECK)
     for k in checks:
         verdict = verdicts.get(k, {})
-        result = verdict.get("result")
+        result = review_contracts.verdict(verdict, reason=True)
         reason = verdict.get("reason")
         if (
             result not in ("supported", "conflict", "unclear")

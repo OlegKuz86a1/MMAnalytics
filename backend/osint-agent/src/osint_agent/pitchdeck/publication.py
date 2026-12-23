@@ -6,7 +6,14 @@ import re
 from copy import deepcopy
 from pathlib import Path
 
-from . import agent_review, chapter_research, dated_findings, discovery, investment
+from . import (
+    agent_review,
+    chapter_research,
+    dated_findings,
+    discovery,
+    investment,
+    review_contracts,
+)
 from . import underwriting as u
 from .checkpoints import checkpoint
 from .project_form import fingerprint
@@ -302,6 +309,11 @@ async def run(client, rec, report, docs, folder, progress):
             return
         report["depth_review"] = prepared
         data["depth_review"] = prepared
+    return await audit_memo(client, data, memo, docs, progress)
+
+
+async def audit_memo(client, data, memo, docs, progress):
+    """Run the same final veto on a complete memo or on an isolated evaluation draft."""
     progress("Сверяем итоговый отчёт, даты, основания и статус получателя средств")
     listings, origins, header, refused = packet(data, memo, docs)
     keys = list(listings)
@@ -322,10 +334,8 @@ async def run(client, rec, report, docs, folder, progress):
         )
 
     def valid(result):
-        return isinstance(result, dict) and all(
-            isinstance(result.get(k), list)
-            and all(type(n) is int and 1 <= n <= len(keys) for n in result[k])
-            for k in ("conflicts", "overclaims")
+        return (
+            review_contracts.positions(review_contracts.FinalCheck, result, len(keys)) is not None
         )
 
     outcome = await checkpoint("review.publication", [RULE, inputs], verify, usable=valid)

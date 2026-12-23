@@ -1,0 +1,21 @@
+[Unit]
+Description=MMA private slide reader
+After=network.target
+
+[Service]
+WorkingDirectory=%h/models/mma-vision
+Environment=LD_LIBRARY_PATH=%h/llama/llama-b13044
+ExecStart=%h/llama/llama-b13044/llama-server \
+    --host 127.0.0.1 --port 18096 --alias mma-vision-4b \
+    --model %h/models/mma-vision/Qwen3VL-4B-Instruct-Q4_K_M.gguf \
+    --mmproj %h/models/mma-vision/mmproj-Qwen3VL-4B-Instruct-F16.gguf \
+    -ngl 99 -np 1 -c 8192 -fa on --image-max-tokens 1536 \
+    --sleep-idle-seconds 75 --no-webui --jinja --log-disable
+Restart=on-failure
+RestartSec=12
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

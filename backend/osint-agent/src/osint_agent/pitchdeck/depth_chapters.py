@@ -6,7 +6,7 @@ from . import chapter_research as chapters
 from . import depth_facts as facts
 from . import depth_peers as dp
 from . import discovery as d
-from . import publication, team_cards
+from . import publication, review_contracts, team_cards
 from .project_form import fingerprint
 
 RULES = dp.RULES
@@ -156,7 +156,10 @@ def decision_rows(ch, answer, refs, report):
         refs=answer.get("refs"),
         text=" ".join(str(answer.get(x) or "").strip() for x in ("finding", "consequence")).strip(),
     )
-    for obj in [main, *(answer.get("answers") or [])[:4]]:
+    answers_raw = answer.get("answers") or []
+    if not isinstance(answers_raw, list) or len(answers_raw) > 4:
+        return items
+    for obj in [main, *answers_raw]:
         if not isinstance(obj, dict):
             continue
         n = obj.get("number")
@@ -238,21 +241,25 @@ async def study(client, ch, docs, report, peers, calc):
         new={i: [x["title"], x["text"], x["refs"]] for i, x in candidates.items()},
     )
     verdict = await dp.ask(client, "judge." + key, "editor", verification, DECISION, 380)
-    if not isinstance(verdict.get("accept"), list) or not isinstance(verdict.get("discard"), list):
+    decision = review_contracts.editorial(verdict, candidates, old)
+    if decision is None:
         return {}
-    keep = [dict(candidates[i], number=i) for i in candidates if i in verdict["accept"]]
-    remove = [old[n][:2] for n in verdict["discard"] if type(n) is int and n in old]
+    keep = [dict(candidates[i], number=i) for i in candidates if i in decision.accept]
+    remove = [old[n][:2] for n in decision.discard]
     return dict(passed=keep, remove=remove, proposed=len(candidates))
 
 
 async def investigate(client, docs, data, memo, peers, progress):
     calc = facts.calculations(data)
-    chapters = {}
-    for n, ch in enumerate(memo["chapters"], 1):
+    from . import review_parallel
+
+    async def examine(job):
+        n, ch = job
         progress(f"Проверяем выводы для фонда · {n} из {len(memo['chapters'])} · {ch['title']}")
-        result = await study(client, ch, docs, data, peers, calc)
-        if result:
-            chapters[ch["id"]] = result
+        return ch["id"], await study(client, ch, docs, data, peers, calc)
+
+    pairs = await review_parallel.ordered(enumerate(memo["chapters"], 1), examine)
+    chapters = {key: result for key, result in pairs if result}
     return await abstracts(
         client,
         docs,
@@ -374,10 +381,19 @@ async def prepare(client, rec, docs, data, memo, progress):
     from . import trade_claims
 
     record = await d.limited(
-        trade_claims.prepare, client, docs, data, record, web, extra, progress,
-        seconds=585, default=record
+        trade_claims.prepare,
+        client,
+        docs,
+        data,
+        record,
+        web,
+        extra,
+        progress,
+        seconds=585,
+        default=record,
     )
     from . import execution_review
+
     context = web
     if not web.get("topic"):
         context = dict(topic=search.plan(rec, data)[1])
@@ -386,7 +402,7 @@ async def prepare(client, rec, docs, data, memo, progress):
         execution_review.prepare, client, data, context, progress, offers, seconds=225, default={}
     )
     if execution:
-        record = {k:v for k,v in record.items() if k != "seal"}
+        record = {k: v for k, v in record.items() if k != "seal"}
         record["execution"] = execution
         record["stats"] = dict(record["stats"], execution=execution["stats"])
         record["seal"] = fingerprint(record)
@@ -398,9 +414,15 @@ async def prepare(client, rec, docs, data, memo, progress):
         market = deepcopy(next((ch for ch in memo["chapters"] if ch["id"] == "market"), {}))
         market_evidence(market, data, deepcopy(record))
         review = await d.limited(
-            qualification_review.prepare, client, context["topic"], execution or {},
-            market["alternatives"], peers.get("cases", []), progress,
-            seconds=360, default={},
+            qualification_review.prepare,
+            client,
+            context["topic"],
+            execution or {},
+            market["alternatives"],
+            peers.get("cases", []),
+            progress,
+            seconds=360,
+            default={},
         )
         if review:
             record = {k: v for k, v in record.items() if k != "seal"}
@@ -426,13 +448,14 @@ def market_evidence(ch, data, record):
         for x in offers:
             if x["name"] == x["pairs"]["product"][1].get("place") and re.search(
                 r"покрыти[ея]|каталог|продукци|описание|характеристик|^приборы|^оборудование",
-                x["name"], re.I
+                x["name"],
+                re.I,
             ):
                 x["name"] = x["domain"]
     if execution := record.get("execution"):
         from . import execution_memo
 
-        execution_memo.upgrade(offers,execution["pairs"])
+        execution_memo.upgrade(offers, execution["pairs"])
     ch["alternatives"] = offers
     names = {x["domain"]: x for x in offers}
     result = []
@@ -455,24 +478,30 @@ def market_evidence(ch, data, record):
     if potential and not any(x["category"] == "direct" for x in offers):
         x = potential[0]
         gaps = ", ".join(dp.commercial.AXES[g].lower() for g in dp.AXES if g not in x["pairs"])
-        if (record.get("trade") and len(potential) > 1
-                and all(set(t["pairs"]) == {"product","buyers"} for t in potential[:2])):
+        if (
+            record.get("trade")
+            and len(potential) > 1
+            and all(set(t["pairs"]) == {"product", "buyers"} for t in potential[:2])
+        ):
             a, b = potential[:2]
             refs = [t["pairs"]["product"][1] for t in (a, b)]
-            for t in (a,b):
+            for t in (a, b):
                 for ref in (t.get("identity"), *t["pairs"]["buyers"]):
                     if ref and ref not in refs:
                         refs.append(ref)
-            result.insert(0,dict(
-                title="Кого сравнить на условиях заказчика",
-                text=(
-                    f"{a['name']} и {b['name']} решают ту же задачу для похожих покупателей. "
-                    "Чтобы проверить взаимозаменяемость, запросите предложения по одному "
-                    "техническому заданию с доставкой в один регион. У каждого поставщика "
-                    "запросите акт приёмки аналогичной партии."
+            result.insert(
+                0,
+                dict(
+                    title="Кого сравнить на условиях заказчика",
+                    text=(
+                        f"{a['name']} и {b['name']} решают ту же задачу для похожих покупателей. "
+                        "Чтобы проверить взаимозаменяемость, запросите предложения по одному "
+                        "техническому заданию с доставкой в один регион. У каждого поставщика "
+                        "запросите акт приёмки аналогичной партии."
+                    ),
+                    sources=refs,
                 ),
-                sources=refs,
-            ))
+            )
         elif gaps:
             refs = []
             if x.get("identity"):
@@ -719,7 +748,7 @@ def attach(data, memo, record):
         if execution := record.get("execution"):
             from . import execution_memo
 
-            execution_memo.insert(ch,execution)
+            execution_memo.insert(ch, execution)
         if qualification := record.get("qualification"):
             from . import qualification_review
 

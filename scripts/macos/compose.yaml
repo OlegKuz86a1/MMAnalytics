@@ -1,0 +1,76 @@
+services:
+  cache:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 12
+  api:
+    image: mma-dev-api:local
+    build:
+      context: .
+      dockerfile: scripts/macos/api.Dockerfile
+    init: true
+    env_file: ${MMA_MAC_ENV:-./.mma-dev/api.env}
+    environment:
+      APP_ENV: development
+      REDIS_HOST: cache
+      MMA_DECK_AUTO: "1"
+      PITCHDECK_MODEL: qwen4
+      PITCHDECK_LOCAL_API: http://127.0.0.1:8090/v1
+      LLM_PROVIDER: local
+      LLM_BASE_URL: http://127.0.0.1:8090/v1
+      LLM_MODEL: qwen4
+      PITCHDECK_ALLOW_REMOTE_LLM: "false"
+      PITCHDECK_DATA_DIR: /work/state/projects
+      MMA_PUBLIC_RESEARCH_DIR: /work/state/public
+      MMA_DECK_EIS_DB: /work/state/eis/contracts.sqlite
+      MMA_LOCAL_TOOLS: /
+      WATCHFILES_FORCE_POLLING: "true"
+    command: ["python", "-m", "uvicorn", "osint_agent.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "src", "--reload-include", "*.json", "--no-proxy-headers"]
+    volumes:
+      - ./backend/osint-agent/src:/work/backend/osint-agent/src:ro
+      - ./backend/osint-agent/tests:/work/backend/osint-agent/tests:ro
+      - ./backend/osint-agent/migrations:/work/backend/osint-agent/migrations:ro
+      - ./backend/osint-agent/scripts:/work/backend/osint-agent/scripts:ro
+      - ./backend/osint-agent/services/gliner/gliner_service.py:/work/backend/osint-agent/services/gliner/gliner_service.py:ro
+      - ./scripts/macos/qwen4.env.example:/work/backend/osint-agent/profiles/qwen4-test.env:ro
+      - ./spec:/work/spec:ro
+      - state:/work/state
+    ports:
+      - "127.0.0.1:18080:8000"
+    depends_on:
+      cache:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://127.0.0.1:8000/health',timeout=4)"]
+      interval: 8s
+      timeout: 6s
+      start_period: 30s
+      retries: 10
+  ui:
+    build:
+      context: .
+      dockerfile: scripts/macos/ui.Dockerfile
+    init: true
+    volumes:
+      - ./front/src:/work/front/src:ro
+      - ./front/public:/work/front/public:ro
+      - ./front/tests:/work/front/tests:ro
+      - ./front/scripts:/work/front/scripts:ro
+      - ./backend/osint-agent/src/osint_agent/pitchdeck/methodology:/work/backend/osint-agent/src/osint_agent/pitchdeck/methodology:ro
+      - ./front/workbench.html:/work/front/workbench.html:ro
+      - ./front/vite.home.config.js:/work/front/vite.home.config.js:ro
+      - ./front/vite.mac.config.js:/work/front/vite.mac.config.js:ro
+      - ./front/tailwind.config.js:/work/front/tailwind.config.js:ro
+      - ./front/postcss.config.js:/work/front/postcss.config.js:ro
+      - ./prototype:/work/prototype:ro
+    ports:
+      - "127.0.0.1:15178:5173"
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  state:

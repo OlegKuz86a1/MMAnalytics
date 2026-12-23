@@ -198,6 +198,13 @@ def collect(docs, check, report):
 
         for text, ref in evidence(report["field_review"]):
             add("deck", "declared", text, [ref])
+    if report.get("slide_reading"):
+        from .visual_evidence import edition, evidence_text
+
+        reading = report["slide_reading"]
+        if reading.get("edition") == edition(report, docs):
+            for row in reading["rows"]:
+                add("deck", "declared", evidence_text(row), row["sources"])
     return records
 
 

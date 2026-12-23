@@ -14,8 +14,8 @@ from fastapi.responses import FileResponse
 
 from osint_agent.config import settings
 from osint_agent.pitchdeck import automatic as auto
+from osint_agent.pitchdeck import identity_review, workflow
 from osint_agent.pitchdeck import verification as v
-from osint_agent.pitchdeck import workflow
 from osint_agent.pitchdeck.documents import load
 from osint_agent.pitchdeck.documents import read_original as read_deck
 from osint_agent.pitchdeck.ingest import DeckReadError, sniff_kind
@@ -271,6 +271,7 @@ async def run_check(repo, aid):
             current = repo.get(aid)
             if not current or current["updated_at"] != rec["updated_at"]:
                 return
+            evidence = result.pop("identity_review", None)
             v.retain_sources(old, result)
             if old and (
                 old["profile"]["inn"] != result["profile"]["inn"]
@@ -284,10 +285,15 @@ async def run_check(repo, aid):
                 )
                 return
             v.write_bound(folder, result)
+            identity_review.save(folder, evidence)
             (folder / "comparison-error.json").unlink(missing_ok=True)
             repo.job(aid, "partial" if result["alerts"] else "complete")
     except auto.UnresolvedError as exc:
-        repo.job(aid, "review", str(exc))
+        current = repo.get(aid)
+        if current and current["updated_at"] == rec["updated_at"]:
+            if not old:
+                identity_review.save(folder, getattr(exc, "evidence", None))
+            repo.job(aid, "review", str(exc))
     except Exception as exc:
         logger.warning("auto_check_failed", reason=type(exc).__name__)
         repo.job(aid, "failed", "Внешняя сверка прервана. Отчёт по слайдам сохранён.")

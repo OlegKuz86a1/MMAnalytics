@@ -42,6 +42,25 @@ def write(doc, report):
 
     heading("Сведения о компании")
     check = report.get("company_check") or {}
+    if review := report.get("identity_review"):
+        doc.add_paragraph("Сверка с Чеко · " + ".".join(reversed(review["checked"].split("-"))))
+        if review.get("active") is False:
+            status = review.get("status") or "Проверьте статус юрлица в Чеко."
+            stamp = ".".join(reversed((review.get("status_date") or "").split("-")))
+            entry(dict(text=status + (f" · запись от {stamp}" if stamp else ""),
+                       sources=review.get("sources") or []))
+        if review.get("incomplete"):
+            doc.add_paragraph("Список совпадений неполный.")
+        if review.get("candidates"):
+            doc.add_paragraph("Финансовые показатели найденных компаний в расчёт не вошли.")
+        for candidate in review.get("candidates", []):
+            evidence = list(candidate["reasons"])
+            if candidate["members"]:
+                evidence.insert(1, ", ".join(x["company"] for x in candidate["members"]) + ".")
+            entry(dict(
+                title=f'{candidate["company"]} · ИНН {candidate["inn"]}',
+                text=" ".join(evidence), sources=candidate["sources"],
+            ))
     if maker := check.get("maker"):
         entry(
             dict(

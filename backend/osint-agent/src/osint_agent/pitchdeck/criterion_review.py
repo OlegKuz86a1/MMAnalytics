@@ -1,9 +1,11 @@
 """Recheck the question, not just the occurrence of a number anywhere on a slide."""
 
 import json
+import os
 import re
 from pathlib import Path
 
+from . import review_contracts, review_parallel
 from . import underwriting as u
 from .checkpoints import checkpoint
 from .discovery import INT, STRING, fields, flatten
@@ -90,30 +92,61 @@ def answers_question(code, text):
     )
 
 
+def wide_batch():
+    # Keep the original question order and group size unless explicitly benchmarking.
+    return os.getenv("MMA_REVIEW_BATCH", "6") == "10"
+
+
 async def audit(client, batch, label):
     judged = {}
     rule = RULES["assess" if label == "implications" else "audit"]
-    for offset in range(0, len(batch), 6):
-        group = {c: batch[c] for c in list(batch)[offset : offset + 6]}
-
-        async def verify(group=group):
-            return await u.safe(
-                u.query,
-                client,
-                rule + "\n" + u.pack(group),
-                fields(**dict.fromkeys(group, ANSWER)),
-                320,
-            )
-
-        result = await checkpoint(
-            "evidence." + label + "." + str(offset),
-            [rule, group],
-            verify,
-            usable=lambda x: isinstance(x, dict) and set(group) <= x.keys(),
-        )
-        if isinstance(result, dict):
-            judged.update({k: v for k, v in result.items() if k in group and v in ANSWER["enum"]})
+    # Bound input size as well as item count. Never accept partially keyed replies.
+    limit = 10 if wide_batch() else 6
+    pending = list(batch)
+    groups = []
+    while pending:
+        group = {}
+        while pending and len(group) < limit:
+            key = pending[0]
+            if group and len(u.pack({**group, key: batch[key]})) > 15000:
+                break
+            group[key] = batch[pending.pop(0)]
+        groups.append(group)
+    for result in await review_parallel.ordered(groups, lambda g: _assess(client, g, label, rule)):
+        judged.update(result)
     return judged
+
+
+async def _assess(client, group, label, rule):
+    tokens = 440 if wide_batch() else 320
+
+    async def verify():
+        response = await u.safe(
+            u.query,
+            client,
+            rule + "\n" + u.pack(group),
+            fields(**dict.fromkeys(group, ANSWER)),
+            tokens,
+        )
+        return review_contracts.criteria(response, group)
+
+    name = "evidence." + label + "." + fingerprint(list(group))[:16]
+    result = await checkpoint(
+        name,
+        [rule, group, ANSWER, tokens],
+        verify,
+        usable=lambda x: bool(review_contracts.criteria(x, group)),
+        reusable=True,
+    )
+    votes = review_contracts.criteria(result, group)
+    if votes or len(group) == 1:
+        return votes
+    if len(group) <= 6:
+        return {}
+    items = list(group.items())
+    mid = len(items) // 2
+    left = await _assess(client, dict(items[:mid]), label, rule)
+    return left | await _assess(client, dict(items[mid:]), label, rule)
 
 
 def question(ch, code):
@@ -289,20 +322,22 @@ async def run(client, data, studies, rows, progress):
     progress("Проверяем смысл ответов, суммы и периоды по первичным источникам")
     original = ch.extract(data, studies, rows)
     current = submitted(ch, original, indexed)
-    decisions = await audit(client, current, "criteria")
+    excluded = {c for c, row in current.items() if not answers_question(c, row["statement"])}
+    eligible = {c: row for c, row in current.items() if not wide_batch() or c not in excluded}
+    decisions = await audit(client, eligible, "criteria")
+    decisions.update(dict.fromkeys(excluded, "reject"))
     if set(current) - decisions.keys():
         raise ValueError("Incomplete criterion verification")
-    for code, row in current.items():
-        if not answers_question(code, row["statement"]):
-            decisions[code] = "reject"
     replacements = {}
     proposed = {}
     seen = set()
-    for group in [
+    groups = [
         ("deal", "market", "finance"),
         ("problem", "solution", "product"),
         ("traction", "business", "team"),
-    ]:
+    ]
+
+    async def candidates(group):
         missing = {
             k + "." + c: question(ch, k + "." + c)
             for k in group
@@ -313,7 +348,7 @@ async def run(client, data, studies, rows, progress):
             and k + "." + c not in ch.calculated_checks(data)
         }
         if not missing:
-            continue
+            return {}, {}, [], []
         progress("Ищем пропущенные факты в документах · " + u.cm.CHAPTERS[group[0]][0])
         ranked = sorted(deck, key=lambda i: -sum(ch.terms(k, deck[i]) for k in group))
         pool = {}
@@ -330,12 +365,17 @@ async def run(client, data, studies, rows, progress):
 
         extra = await checkpoint(
             "evidence.locate." + group[0],
-            [RULES["locate"], payload],
+            [RULES["locate"], payload, QUOTES, 1460],
             locate,
-            usable=lambda x: isinstance(x, dict) and "items" in x,
+            usable=review_contracts.located,
+            reusable=True,
         )
         direct = await survey(client, rows, missing)
-        for obj in [*direct, *(extra or {}).get("items", [])]:
+        return missing, pool, direct, extra["items"] if review_contracts.located(extra) else []
+
+    # Collect concurrently, then resolve repeated quotations in the original topic order.
+    for missing, pool, direct, extra in await review_parallel.ordered(groups, candidates):
+        for obj in [*direct, *extra]:
             code = obj.get("code") if isinstance(obj, dict) else None
             if code == "market.c1" and re.search(
                 r"доступн\w+ рын|\bSAM\b", str(obj.get("quote")), re.I
@@ -440,7 +480,8 @@ async def insights(client, studies, rows, data):
         ):
             blocks[key] = dict(list(evidence_rows.items())[:3])
     selected = {}
-    for n in range(0, len(blocks), 3):
+
+    async def write_group(n):
         part = list(blocks)[n : n + 3]
         group = {
             k: dict(task=ch.TOPICS[k]["task"], sources={i: r["text"] for i, r in blocks[k].items()})
@@ -457,8 +498,19 @@ async def insights(client, studies, rows, data):
             )
 
         draft = await checkpoint(
-            "evidence.insights." + str(n), [group, RULES["route"]], write, usable=bool
+            "evidence.insights." + str(n),
+            [group, RULES["route"], ch.ENTRY, 960],
+            write,
+            usable=lambda v, part=part: (
+                isinstance(v, dict)
+                and v.keys() == set(part)
+                and all(review_contracts.references(v[k], blocks[k]) for k in part)
+            ),
+            reusable=True,
         )
+        return part, draft
+
+    for part, draft in await review_parallel.ordered(range(0, len(blocks), 3), write_group):
         for k in part:
             line = ch.validate((draft or {}).get(k), blocks[k])
             if not line or len(line["text"]) > 450:
@@ -494,7 +546,12 @@ def expose(items, rows, audit):
             if any(s.get(j) != orig["sources"][0].get(j) for j in ("file", "part")):
                 break
             pool[i] = dict(kind="deck", text=clean(s["quote"]), status="declared")
-        if len(pool) == len(item["refs"]) and ch.validate(item, pool):
+        # Sources were attached by this module, not returned in the model's strict draft.
+        draft = dict(text=item.get("text"), refs=item["refs"])
+        if len(pool) == len(item["refs"]) and ch.validate(draft, pool):
             items[k + ".insight"] = dict(
-                item, title="Значение для сделки", status="Вывод по материалам проекта"
+                draft,
+                sources=item["sources"],
+                title="Значение для сделки",
+                status="Вывод по материалам проекта",
             )

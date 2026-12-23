@@ -1,4 +1,5 @@
-import {investmentHTML,bindInvestment} from './investment.js';
+import {slideFindings} from './slideFindings.js';
+import {investmentHTML,bindInvestment,citations} from './investment.js';
 import {companySummary} from './reportEvidence.js';
 import {intelligenceHTML} from './intelligence.js';
 import {slideImageUrl} from '../api/pitchDeck.js';
@@ -115,6 +116,7 @@ export function reportHTML(id,s,embedded=false) {
     <p class="muted"${embedded?' hidden':''}${r?.methodology?' title="Методология '+esc(r.methodology.slice(0,8))+'"':''}>${esc(s.files[0].name)}${r?' · Версия '+r.version+' · '+date(r.date):''}</p>
     <p role="status">${esc(embedded&&waiting?'':waiting||s.error||outdated)}${waiting&&r?' Показана предыдущая версия.':''}</p>
     ${!r||s.stale?'':memo?investmentHTML(id,r):companySummary(r,cite)+intelligenceHTML(r,id,s.archive_batches)+(r.comparison?'':highlightsHTML(r.highlights,a=>cite({sources:[a]})))}
+    ${r?.visual&&!s.stale&&!r.investment?.memo?.chapters?.length?`<div class="invest-memo im-company-report"><div class="im-content">${slideFindings(r.visual,row=>citations(row,r,id),esc)}</div></div>`:''}
     ${!embedded?files(id,s.files):''}
   </div>`;
 }
@@ -218,10 +220,24 @@ export function bindAttachments(el,id,s,queue,run,draw){
     }
 }
 
-export function bindReport(el,id,s){
+export function bindReport(el,id,s,run,draw){
   const action=name=>el.querySelector('[data-action="'+name+'"]');
   if(!s.report)return;
   bindInvestment(el);
+  const review=s.report.identity_review;
+  for(const button of el.querySelectorAll('[data-recipient]')){
+    button.disabled=!!s.state||!review?.editable||!run;
+    button.onclick=()=>{
+      const inn=button.dataset.recipient;
+      const item=review.candidates.find(c=>c.inn===inn);
+      const prompt=inn?`Указать ${item.company} (ИНН ${inn}) получателем инвестиций? В отчёте будет отмечено, что компанию выбрал аналитик. Финансовые показатели останутся без изменений.`:'Снять отметку аналитика о получателе инвестиций?';
+      if(!confirm(prompt))return;
+      run('Сохраняем выбор…',async()=>{
+        await projectRequest(id,'/recipient','POST',{revision:review.revision,inn});
+        if(draw)await draw();
+      });
+    };
+  }
   if(action('print'))action('print').onclick=()=>{
     const expandable=[...el.querySelectorAll('.im-basis-fold:not([open]),.im-eis-items:not([open]),.im-market-more:not([open]),.more-proof:not([open]),.data-appendix:not([open])')];
     expandable.forEach(d=>d.open=true);

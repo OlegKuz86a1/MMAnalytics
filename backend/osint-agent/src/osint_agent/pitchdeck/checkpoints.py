@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -26,14 +27,18 @@ def digest(value):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-class Superseded(RuntimeError):
+class Superseded(RuntimeError):  # noqa: N818 - public worker cancellation signal
     """A later worker owns this edition."""
 
 
 class Journal:
     def __init__(self, folder, version, revision, model):
         self.path = folder / DB
-        self.key = digest([folder.name, version, revision, model, POLICY])
+        self.scope = digest(
+            [folder.name, revision, model, POLICY, os.getenv("MMA_QWEN_REVISION", "")]
+        )
+        self.key = digest([folder.name, version, self.scope])
+        self.reused = 0
         self.token = uuid4().hex
         now = time.time()
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -88,8 +93,14 @@ class Journal:
             with self.owned() as db:
                 db.execute("UPDATE active SET updated=?", (time.time(),))
 
-    async def step(self, name, inputs, fn, *, ttl=86400, usable=None):
-        key = digest(inputs)
+    async def step(self, name, inputs, fn, *, ttl=86400, usable=None, reusable=False):
+        # Only opt-in, source-bound operations may look in the last edition.
+        # Preserve request order (including the order of evidence and schema fields).
+        if reusable:
+            ordered = json.dumps(inputs, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            key = digest(["exact-v1", self.scope, ordered])
+        else:
+            key = digest(inputs)
         now = time.time()
         with self.owned() as db:
             row = db.execute(
@@ -97,10 +108,40 @@ class Journal:
                               WHERE run=? AND name=? ORDER BY attempt DESC LIMIT 1""",
                 (self.key, name),
             ).fetchone()
-            if row and row[1] == key and row[2] == "done" and now - row[3] < ttl:
+            if row and row[1] == key and row[2] == "done" and 0 <= now - row[3] < ttl:
                 if row[5] is not None and digest(row[5]) == row[4]:
-                    return json.loads(row[5])
+                    value = json.loads(row[5])
+                    if not reusable or usable is None or usable(value):
+                        return value
             attempt = row[0] + 1 if row else 1
+            if reusable and not row and usable and os.getenv("MMA_REPORT_CACHE", "1") == "1":
+                prior = db.execute(
+                    """SELECT checksum,payload,ended FROM steps WHERE name=? AND inputs=?
+                       AND state='done' AND payload IS NOT NULL AND ended > ? AND ended <= ?
+                       AND run<>? ORDER BY ended DESC LIMIT 1""",
+                    (name, key, now - ttl, now, self.key),
+                ).fetchone()
+                if prior and digest(prior[1]) == prior[0]:
+                    value = json.loads(prior[1])
+                    if usable(value):
+                        # A cache hit must not extend the lifetime of the original decision.
+                        db.execute(
+                            "INSERT INTO steps VALUES (?,?,?,?,?,?,?,?,?,?)",
+                            (
+                                self.key,
+                                name,
+                                attempt,
+                                key,
+                                "done",
+                                prior[2],
+                                prior[2],
+                                prior[0],
+                                prior[1],
+                                "reused",
+                            ),
+                        )
+                        self.reused += 1
+                        return value
             db.execute(
                 "INSERT INTO steps VALUES (?,?,?,?,?,?,NULL,NULL,NULL,NULL)",
                 (self.key, name, attempt, key, "working", now),

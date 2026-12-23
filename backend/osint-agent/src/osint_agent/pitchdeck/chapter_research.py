@@ -13,7 +13,7 @@ import httpx
 from ..editorial import for_reader
 from . import agent_review as ar
 from . import discovery as disc
-from . import proof_tools
+from . import proof_tools, review_contracts, review_parallel
 from . import underwriting as u
 from .discovery import INT, STRING, fields, flatten
 from .project_form import fingerprint
@@ -203,17 +203,11 @@ def quote(row):
 
 
 def validate(item, pool):
-    if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+    row = review_contracts.references(item, pool)
+    if row is None:
         return None
-    refs = item.get("refs")
-    if (
-        not isinstance(refs, list)
-        or not 1 <= len(refs) <= 3
-        or any(type(i) is not int or i not in pool for i in refs)
-        or len(set(refs)) != len(refs)
-    ):
-        return None
-    text = flatten(item["text"])
+    refs = row.refs
+    text = flatten(row.text)
     if re.search(r"[\u3400-\u9fff]|[A-Za-z]{4,}(?=[\s,.])", text) and any(
         name.casefold() not in " ".join(pool[i]["text"] for i in refs).casefold()
         for name in re.findall(r"[\u3400-\u9fff]|[A-Za-z]{4,}", text)
@@ -347,21 +341,22 @@ async def run(client, docs, check, report, progress, record=None):
     if record and record.get("_evidence_only"):
         await recheck(client, docs, check, report, progress, record)
         return
-    search = {}
+    rows = proof_tools.collect(docs, check, report)
+    studies = dict(
+        binding=binding(data), policy=POLICY, search={}, digest=fingerprint(rows), chapters={}
+    )
+    pending = None
     if record and os.getenv("MMA_DECK_AUTO") == "1":
         progress("Ищу отраслевые источники для разделов отчёта")
         profile = await disc.limited(disc.focus, record, client, seconds=50)
-        search = await disc.limited(
-            public_sources, profile, disc.v.credentials(), seconds=50, default={}
+        pending = asyncio.create_task(
+            disc.limited(public_sources, profile, disc.v.credentials(), seconds=50, default={})
         )
-    rows = proof_tools.collect(docs, check, report)
-    studies = dict(
-        binding=binding(data), policy=POLICY, search=search, digest=fingerprint(rows), chapters={}
-    )
-    all_rows = rows + extra_rows(search, rows)
     try:
         if record:
             await peer_search(client, record, rows, report, progress, studies)
+        search = studies["search"] = await pending if pending else {}
+        all_rows = rows + extra_rows(search, rows)
         prior = (record or {}).get("_prior_study")
         if prior:
             await develop(
@@ -375,6 +370,9 @@ async def run(client, docs, check, report, progress, record=None):
         else:
             await develop(client, data, all_rows, studies, progress)
     finally:
+        if pending:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
         seal(data, studies, rows)
         report["chapter_research"] = studies
 
@@ -456,7 +454,8 @@ async def develop(client, data, all_rows, studies, progress, reusable=None):
     from .checkpoints import checkpoint
 
     search = studies["search"]
-    for k in TOPICS:
+
+    async def chapter(k):
         progress("Проверяю выводы раздела «" + u.cm.CHAPTERS[k][0] + "»")
         pool = sources(k, data, all_rows, search)
 
@@ -467,9 +466,12 @@ async def develop(client, data, all_rows, studies, progress, reusable=None):
             await recover(client, k, data, pool, chapter)
             return chapter
 
-        studies["chapters"][k] = await checkpoint(
+        return await checkpoint(
             "study." + k, [POLICY, pool, studies["binding"]], investigate, usable=bool
         )
+
+    results = await review_parallel.ordered(TOPICS, chapter)
+    studies["chapters"].update(zip(TOPICS, results, strict=True))
     if reusable:
         studies["reused"] = sorted(reusable)
     from . import research_context
@@ -630,6 +632,7 @@ def extract(data, studies, rows):
         equity = items.get("deal.c3")
         if equity:
             from .criterion_review import answers_question
+
             if not answers_question("deal.c3", equity["text"]):
                 items.pop("deal.c3")
     return items
@@ -650,13 +653,9 @@ async def reconcile(client, data, studies, rows):
         fields(conflicts=schema, duplicates=schema),
         320,
     )
-    if isinstance(result, dict) and all(
-        isinstance(result.get(k), list) for k in ("conflicts", "duplicates")
-    ):
-        studies["cross"] = {
-            k: [indices[i - 1] for i in result[k] if type(i) is int and 1 <= i <= len(indices)]
-            for k in ("conflicts", "duplicates")
-        }
+    checked = review_contracts.positions(review_contracts.Comparison, result, len(indices))
+    if checked is not None:
+        studies["cross"] = {k: [indices[i - 1] for i in ids] for k, ids in checked.items()}
 
 
 def seal(data, studies, rows):

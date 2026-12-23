@@ -52,7 +52,7 @@ export function recipientSummary(report,cite){
     <p>${esc(role.text)}</p>${cite({sources:rows(role.sources)})}
     ${c?`<p><b>Кандидат для проверки</b><br>${esc(c.company)}, ИНН ${esc(c.inn)}. ${esc(c.text)}</p>
       ${cite({sources:rows(c.sources)})}`:''}
-    ${role.state!=='named'?'<p>Запросите условия сделки с названием и ИНН получателя.</p>':''}
+    ${!['named','analyst'].includes(role.state)?'<p>Запросите условия сделки с названием и ИНН получателя.</p>':''}
   </div>`;
 }
 
@@ -221,23 +221,61 @@ export function marketSummary(report,cite,embedded=false){
     </section>`;
 }
 
+function registryReview(report,cite){
+  const review=report.identity_review;
+  const list=rows(review?.candidates);
+  if(!list.length)return '';
+  const best=list.find(c=>c.inn===review.recommendation)||list[0];
+  const rest=list.filter(c=>c!==best);
+  const links=rows(best.members);
+  const button=c=>!review.editable||review.selection===c.inn?'':`<button class="btn no-print" type="button" data-recipient="${esc(c.inn)}">Указать получателем</button>`;
+  const name=c=>`<strong>${esc(c.company)}</strong> · ИНН ${esc(c.inn)}`;
+  const sourceLink=(url,label)=>external(url)?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>`:esc(label);
+  const ownSources=rows(best.sources).filter(x=>!links.some(m=>m.url===x.url));
+  const row=c=>`<tr><th scope="row">${name(c)}${cite(c)}</th>
+    <td>${esc(c.activity||'Вид деятельности не указан')}<br>${esc(c.reasons.join(' '))}
+      ${rows(c.members).map(x=>esc(x.company)).join(', ')} ${button(c)}</td></tr>`;
+  return `<article class="im-company">
+    <h4>${links.length?'Учредитель компаний из презентации':review.group?'Компании со схемы группы':'Возможное юрлицо проекта'}</h4>
+    <p>${name(best)} · ОГРН ${esc(best.ogrn)}</p>
+    <p>${esc(best.reasons[0])}</p>
+    ${links.length?`<ul>${links.map(x=>`<li>${sourceLink(x.url,x.company)} · ИНН ${esc(x.inn)}</li>`).join('')}</ul>`:''}
+    <p>${esc(best.activity||'')}</p>
+    ${best.reasons.slice(1).map(text=>`<p>${esc(text)}</p>`).join('')}
+    ${cite({sources:ownSources})}
+    <p class="im-note">Сверка с Чеко · ${esc(date(review.checked))}. ${review.incomplete?'Список неполный. ':''}Финансовые показатели этих компаний в расчёт не вошли.</p>
+    ${button(best)}
+    ${rest.length?`<details class="im-basis-fold"><summary>Другие совпадения (${rest.length})</summary>
+      <table><thead><tr><th>Организация</th><th>Деятельность и основания</th></tr></thead><tbody>${rest.map(row).join('')}</tbody></table>
+    </details>`:''}
+    ${review.selection?'<button class="btn no-print" type="button" data-recipient="">Снять выбор получателя</button>':''}
+    </article>`;
+}
+
 export function companySummary(report,cite){
   const c=report.company_check;
   if(!c?.company||!c.profile?.inn){
     if(report.finance_only)return '';
+    if(report.identity_review?.candidates?.length)return registryReview(report,cite)+recipientSummary(report,cite);
     return recipientSummary(report,cite)+'<p class="im-note">Связь проекта с юрлицом не подтверждена. Финансовая отчётность компании в расчёт не вошла.</p>';
   }
   const record=c.registry_record||{};
+  const review=report.identity_review;
+  const verified=review?.bound===c.profile.inn;
+  const inactive=record.active===false||(verified&&review.active===false);
+  const status=(verified&&review.status)||record.status;
+  const stamp=verified&&review.status?review.status_date:record.status_date;
   const selected=!report.investment?.memo&&rows(c.years).filter(y=>y.revenue!=null&&Number.isFinite(Number(y.revenue))).sort((a,b)=>b.year-a.year)[0];
-  const proof=cite({sources:[{url:c.registry},{url:c.binding_url},...(c.product_owner?.details?[{url:c.product_owner.details}]:[]),...(c.slides||[]).map(part=>({file:report.name,part,place:'Стр. '+part}))]});
+  const proof=cite({sources:[...rows(review?.sources),{url:c.registry},{url:c.binding_url},...(c.product_owner?.details?[{url:c.product_owner.details}]:[]),...(c.slides||[]).map(part=>({file:report.name,part,place:'Стр. '+part}))]});
   const related=report.investment?.memo?[]:rows(c.related_entities).filter(x=>x.inn!==report.recipient?.candidate?.inn);
   const deviations=rows(c.rows).filter(x=>x.kind!=='match'&&x.links?.length&&x.slides?.length);
-  const title=record.active===false?'Статус юрлица требует внимания':c.product_owner?'Правообладатель продукта':c.maker?'Разработчик или производитель':'Юрлицо';
-  return `<article class="${record.active===false?'im-alert im-conflict':'im-company'}">
+  const title=inactive?'Статус юрлица требует внимания':c.product_owner?'Правообладатель продукта':c.maker?'Разработчик или производитель':'Юрлицо';
+  return `<article class="${inactive?'im-alert im-conflict':'im-company'}">
     <h4>${title}</h4>
     <p><strong>${esc(c.company)}</strong> · ИНН ${esc(c.profile.inn)}${c.ogrn?' · ОГРН '+esc(c.ogrn):''}</p>
-    ${record.status?`<p>${esc(record.status)}${record.status_date?' · запись от '+esc(record.status_date):''}</p>`:''}
-    ${c.binding?'<p>'+esc(c.binding)+'</p>':''}${proof}
+    ${verified?`<p class="im-note">Сверка с Чеко · ${esc(date(review.checked))}. ${inactive?'Уточните, какая компания продолжает проект.':''}</p>`:''}
+    ${status?`<p>${esc(status)}${stamp?' · запись от '+esc(date(stamp)):''}</p>`:''}
+    ${c.binding?'<p>'+esc(c.binding)+'</p>':''}${verified&&review.basis&&review.basis!==c.binding?'<p>'+esc(review.basis)+'</p>':''}${proof}
     ${selected?`<p>Выручка за ${esc(selected.year)} г. · ${Number(selected.revenue).toLocaleString('ru-RU')} ₽</p>${cite({sources:[{url:selected.url||c.registry}]})}`:''}
     ${deviations.map(x=>`<p><b>${esc(x.title)}</b>. ${esc(x.deck)}. ${esc(x.external)} ${esc(x.note)}</p>
       ${cite({sources:[...x.links,...x.slides.map(part=>({file:report.name,part,place:'Стр. '+part}))]})}`).join('')}

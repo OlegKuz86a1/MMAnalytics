@@ -154,31 +154,47 @@ def signals(report, legal_brand=""):
     return brand, people
 
 
-async def find_candidates(client, key, brand, people, allowed=None):
+async def search_pages(client, key, by, term):
+    """Scan all registry pages within the quota. Never treat a partial list as unique."""
     connector = CheckoConnector()
+    results = {}
+    for page in range(1, 11):
+        response = await connector._search(
+            key,
+            dict(by=by, obj="org", query=term, active=True, limit=100, page=page),
+            client=client,
+        )
+        if not response.success:
+            break
+        data = response.data
+        previous = len(results)
+        for hit in data["results"]:
+            if russian.legal(hit.get("inn") or ""):
+                results[hit["inn"]] = hit
+        total = int(data.get("total_records") or 0)
+        if page >= int(data.get("total_pages") or 1) and len(results) >= total:
+            return results, False
+        if previous == len(results):
+            break
+    return results, True
+
+
+async def find_candidates(client, key, brand, people, allowed=None):
     queries = [] if allowed else [("name", brand)]
     for person in people:
         queries.extend([("leader-name", person), ("founder-name", person)])
     candidates = defaultdict(set)
     incomplete = False
     for by, term in queries:
-        response = await connector._search(
-            key, dict(by=by, obj="org", query=term, active=True, limit=25), client=client
-        )
-        if not response.success:
-            incomplete = True
-            continue
-        data = response.data
-        hits = data["results"]
-        if int(data.get("total_pages") or 1) > 1 or int(data.get("total_records") or 0) > len(hits):
-            incomplete = True
-        for hit in hits:
-            inn = hit.get("inn")
-            if russian.legal(inn) and (not allowed or inn in allowed):
+        hits, partial = await search_pages(client, key, by, term)
+        incomplete |= partial
+        for inn in hits:
+            if not allowed or inn in allowed:
                 candidates[inn].add((by, term))
-    # Prioritize the intersection. Never take the first search result as proof.
-    order = sorted(candidates, key=lambda x: -len(candidates[x]))
-    return order[:6], incomplete or len(order) > 6
+    # If people are mandatory, a company outside all complete person lists cannot match.
+    if people and not incomplete:
+        candidates = {i: q for i, q in candidates.items() if any(t != "name" for t, _ in q)}
+    return sorted(candidates, key=lambda x: -len(candidates[x])), incomplete
 
 
 async def match(client, key, report, sites, *, exact=None, entry=None):
@@ -186,6 +202,9 @@ async def match(client, key, report, sites, *, exact=None, entry=None):
     if not brand or (exact and not people):
         return None
     inns, incomplete = await find_candidates(client, key, brand, people, exact)
+    if len(inns) > 40:
+        # Broad names need evidence ranking across all hits before detail requests.
+        raise auto.UnresolvedError("Много одноимённых организаций. Сопоставляем источники.")
     domains = {}
     confirmed = []
     plausible = []
@@ -251,7 +270,7 @@ async def match(client, key, report, sites, *, exact=None, entry=None):
             confirmed.append(binding)
         elif manager and len(matches) >= 2 and name_match and domain_match:
             plausible.append(binding)
-    if len(confirmed) == 1:
+    if len(confirmed) == 1 and not incomplete:
         return confirmed[0]
     if not confirmed and len(plausible) == 1 and not incomplete and len(inns) == 1:
         return plausible[0]

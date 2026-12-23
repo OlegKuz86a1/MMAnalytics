@@ -35,6 +35,7 @@ service-account*.json
 .pypirc
 .npmrc
 *.pem
+!/backend/osint-agent/src/osint_agent/research/rosstat-root.pem
 *.key
 id_rsa*
 id_ed25519*
@@ -62,6 +63,8 @@ coverage/
 *.log
 
 # Runtime company data, private documents, caches, databases
+/.mma-dev/
+/MMA-macOS-Dev.zip
 /runtime/
 /projects/
 /uploads/

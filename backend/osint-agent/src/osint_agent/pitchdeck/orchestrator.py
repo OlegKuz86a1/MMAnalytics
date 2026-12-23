@@ -2,9 +2,11 @@
 
 import asyncio
 import os
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 
+from ..research import search_session
 from . import checkpoints as cp
 from . import discovery, documents, project
 
@@ -50,14 +52,17 @@ async def session(folder, rec, docs, client, notify):
     version = old.get("version", 0) + 1
     model = getattr(client, "model", "")
     job = cp.Journal(folder, version, revision(rec, docs), model if isinstance(model, str) else "")
-    task = asyncio.create_task(job.pulse())
 
     def progress(label):
         job.update(label)
         notify(label)
 
-    with job.activate():
+    async with AsyncExitStack() as stack:
+        stack.enter_context(job.activate())
+        stack.enter_context(search_session.session())
+        task = asyncio.create_task(job.pulse())
         try:
+            await stack.enter_async_context(early_slides(folder, docs, client))
             yield job, progress
         except cp.Superseded:
             raise
@@ -69,10 +74,65 @@ async def session(folder, rec, docs, client, notify):
             await asyncio.gather(task, return_exceptions=True)
 
 
+_slides = ContextVar("slide_prefetch", default=None)
+
+
+@asynccontextmanager
+async def early_slides(folder, docs, client):
+    """The local image reader can scan the immutable PDF while Qwen4 reads text."""
+    from . import slide_vision
+
+    if not (
+        os.getenv("MMA_PARALLEL_VISION", "1") == "1"
+        and slide_vision.enabled()
+        and getattr(client, "model", None) == "qwen4"
+        and docs
+        and docs[0].get("name", "").lower().endswith(".pdf")
+        and docs[0].get("pages")
+        and docs[0].get("sha")
+    ):
+        yield
+        return
+    task = asyncio.create_task(
+        discovery.limited(slide_vision.scan, folder, docs[0], lambda _: None, seconds=720)
+    )
+    token = _slides.set((folder, docs[0]["sha"], task))
+    try:
+        yield
+    finally:
+        _slides.reset(token)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def read_slides(folder, doc, progress):
+    from . import slide_vision
+
+    prior = _slides.get()
+    if prior and prior[:2] == (folder, doc.get("sha")):
+        if not prior[2].done():
+            progress("Проверяем изображения и таблицы презентации")
+        result = await prior[2]
+        if result is not None:
+            return result
+    return await slide_vision.scan(folder, doc, progress)
+
+
+async def visual_stage(folder, report, docs, rec, client, progress):
+    from . import slide_vision, visual_evidence
+
+    if slide_vision.enabled() and getattr(client, "model", None) == "qwen4":
+        await discovery.limited(
+            visual_evidence.prepare, folder, report, docs, rec, client, progress, seconds=1000
+        )
+
+
 async def investigate(client, rec, docs, report, paths, progress, *, reuse_lens=False):
     from . import agent_review, chapter_research, market_lens
 
     check = rec.get("verification")
+    if docs and paths and paths[0]:
+        await visual_stage(paths[0].parent, report, docs, rec, client, progress)
     if os.getenv("MMA_DECK_AUTO") == "1" and docs and paths and not rec.get("_evidence_only"):
         from . import field_review
 
@@ -199,12 +259,22 @@ async def identify(folder, report, keys, client, review, automatic):
     pictures = await discovery.limited(
         asyncio.to_thread, deck_images.read, folder, seconds=122, default={}
     )
+    from . import slide_vision
+
+    if slide_vision.enabled() and (folder / "deck.pdf").is_file():
+        marks = await discovery.limited(
+            slide_vision.cover_marks, folder, {"sha": digest(report)}, seconds=30, default=[]
+        )
+        if marks:
+            # Search cue only. Existing registry matching still requires corroboration.
+            logo = " ".join(x["value"] for x in marks)
+            report = dict(report, _cover_ocr=(report.get("_cover_ocr", "") + "\n" + logo).strip())
     report = dict(report, _images=pictures or {})
     inputs = [digest(report), report.get("_cover_ocr", ""), review, pictures]
     job = cp.Journal(folder, edition, cp.digest(inputs), "qwen4")
     pulse = asyncio.create_task(job.pulse())
     try:
-        with job.activate():
+        with job.activate(), search_session.session():
             job.update("Ищем юрлицо по реквизитам, продукту и сайту")
             try:
                 result = await asyncio.wait_for(

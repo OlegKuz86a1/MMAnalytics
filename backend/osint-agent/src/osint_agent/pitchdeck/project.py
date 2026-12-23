@@ -10,7 +10,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
-from . import diligence, discovery, independent, intelligence, rival_categories
+from . import diligence, discovery, independent, intelligence, review_parallel, rival_categories
 from .brief import report_brief
 from .documents import load, manifest, store
 from .evidence_review import highlights
@@ -132,9 +132,8 @@ async def read_document(folder, doc, client, policy, identity, progress, *, prim
         candidates = []
         prefix = f"Часть {j} из {len(batches)}"
 
-        async def collect(
-            fields, task, step, j=j, batch=batch, candidates=candidates, prefix=prefix
-        ):
+        async def collect(job, j=j, batch=batch, prefix=prefix):
+            fields, task, step = job
             token = digest([base, j, fields, task, policy.prompts["read"], policy.prompts["judge"]])
             cache = folder / ("evidence-" + token + ".json")
             data = load(cache, None)
@@ -142,19 +141,23 @@ async def read_document(folder, doc, client, policy, identity, progress, *, prim
                 progress(f"{prefix} · {step}")
                 data = await accepted(client, task, batch, fields, policy=policy, identity=identity)
                 store(cache, data)
-            candidates.extend(data)
+            return data
 
+        jobs = []
         for pos, (topic, keys) in enumerate(GROUPS.items(), 1):
             task = policy.prompts[topic]
             if "focus" in keys:
                 task += "\n" + policy.prompts["focus"]
-            await collect(
+            jobs.append((
                 {k: QUESTIONS[k] for k in keys}, task, f"{pos} из {len(GROUPS)} групп вопросов"
-            )
+            ))
+        # File order determines which quoted answer survives duplicate elimination.
+        for group in await review_parallel.ordered(jobs, collect):
+            candidates.extend(group)
         covered = {k for k, _ in candidates}
         gaps = {k: QUESTIONS[k] for k in PRIORITY if k not in covered}
         if gaps:
-            await collect(gaps, policy.prompts["retry"], "Проверяю пропуски")
+            candidates.extend(await collect((gaps, policy.prompts["retry"], "Проверяю пропуски")))
         candidates[:] = [(k, r) for k, r in candidates if k != "name"]
         for i in range(0, len(candidates), 6):
             rows = candidates[i : i + 6]

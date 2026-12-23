@@ -583,20 +583,30 @@ async def common_service(item, report, model):
 
 
 async def automatic(report, keys, model, review=None):
-    from dataclasses import asdict
-
+    from . import identity_review
     from .checkpoints import checkpoint
-
-    async def lookup_binding():
-        return asdict(await resolve(report, keys["CHECKO_API_KEY"]))
 
     saved = await checkpoint(
         "identity",
-        [v.digest(report), report.get("_cover_ocr", ""), report.get("_images", {})],
-        lookup_binding,
+        [
+            identity_review.RULE, v.digest(report),
+            report.get("_cover_ocr", ""), report.get("_images", {}),
+        ],
+        lambda: identity_review.select(report, keys, model),
         ttl=900,
+        usable=lambda item: bool(item.get("binding")),
     )
-    binding = Binding(**saved)
+    if not saved.get("binding"):
+        error = UnresolvedError(saved["message"])
+        error.evidence = saved.get("review")
+        raise error
+    binding = Binding(**saved["binding"])
+    result = await verify_binding(report, keys, model, review, binding)
+    result["identity_review"] = saved["review"]
+    return result
+
+
+async def verify_binding(report, keys, model, review, binding):
     if binding.identity.get("product_owner") or binding.identity.get("maker"):
         # Keep the group website out of the commercial profile. Study the deck product.
         p = v.RegistryOnly(inn=binding.identity["inn"], domain=binding.identity["domain"])

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..editorial import for_reader
 from . import company_memo as cm
+from . import review_parallel
 from .discovery import INT, STRING, fields, flatten
 from .investment_sections import grounded, pack, query
 from .llm import LocalTextClient
@@ -285,11 +286,15 @@ async def write(client, docs, progress):
     for attempt in range(2):
         groups = GROUPS if not attempt else [pending[j : j + 3] for j in range(0, len(pending), 3)]
         drafts = {}
-        for group in groups:
+
+        async def prepare(group, attempt=attempt):
             progress("Проверяю разделы. " + ", ".join(cm.CHAPTERS[k][0].lower() for k in group))
-            drafts.update(
-                await safe(batch, client, group, pool, plan if not attempt else {}, bool(attempt))
+            return await safe(
+                batch, client, group, pool, plan if not attempt else {}, bool(attempt)
             )
+
+        for draft in await review_parallel.ordered(groups, prepare):
+            drafts.update(draft)
         progress("Сверяю выводы с первоисточниками")
         if drafts:
             checked = await safe(judge, client, {**approved, **drafts}, pool)
@@ -297,7 +302,8 @@ async def write(client, docs, progress):
         pending = [k for k in RULES["topics"] if k not in approved]
         if not pending:
             break
-    for k in pending:
+
+    async def restore(k):
         progress("Повторная сверка. " + cm.CHAPTERS[k][0])
         focused = {i: pool[i] for i in plan.get(k, [])}
         retry = await safe(recover, client, k, focused or pool)
@@ -305,6 +311,9 @@ async def write(client, docs, progress):
             retry = await safe(recover, client, k, pool)
         if not retry and focused:
             retry = await safe(from_excerpt, client, k, focused)
+        return retry
+
+    for retry in await review_parallel.ordered(pending, restore):
         approved.update(retry)
     if approved:
         progress("Проверяю формулировки и согласованность выводов")

@@ -96,7 +96,6 @@ async def request(plan, keys):
     async with httpx.AsyncClient(
         proxy=verification.search_proxy(), trust_env=False, timeout=14
     ) as c:
-
         unavailable = set()
 
         async def fetch(kind, lang, q):
@@ -110,10 +109,18 @@ async def request(plan, keys):
                 if both and primary in {"ru", "ru_exa"} and unavailable:
                     selected = primary
                 page = await deep.fetch(c, keys, selected, q)
-                if both and page.get("status") == "error" and backup not in unavailable:
+                if (
+                    both
+                    and page.get("status") == "error"
+                    and backup not in unavailable
+                    and not page.get("fallback_from")
+                ):
                     # Switch only on a failed provider, never on a valid empty result.
                     unavailable.add(primary)
-                    page = await deep.fetch(c, keys, backup, q)
+                    backup_keys = (
+                        {"TAVILY_API_KEY": keys["TAVILY_API_KEY"]} if backup == "ru" else keys
+                    )
+                    page = await deep.fetch(c, backup_keys, backup, q)
                 return kind, page
 
         return await asyncio.gather(*(fetch(*query) for query in plan))

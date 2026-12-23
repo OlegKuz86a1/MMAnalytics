@@ -301,6 +301,8 @@ main.project:has(.im-sheet){max-width:1230px}
 .im-company-report .im-comparison{max-width:100%;overflow-x:auto;margin-block:var(--space-sm)}
 .im-company-report .im-comparison table{min-width:36rem;font-variant-numeric:tabular-nums}
 .im-company-report .im-comparison th:first-child{width:26%}
+.im-company-report [data-im-target="visual"] .im-comparison th:first-child{width:18%}
+.im-company-report [data-im-target="visual"] .im-comparison td:nth-child(2){width:39%}
 .im-company-report .im-comparison th,.im-company-report .im-comparison td{padding-inline:var(--space-xs)}
 .im-company-report .im-comparison .im-refs{margin-top:var(--space-2xs)}
 .im-company-report .im-specs{margin-block:var(--space-sm)}

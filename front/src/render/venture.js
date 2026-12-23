@@ -48,6 +48,7 @@ export function progressHTML(record,s,tab){
   const only=s?.report?.finance_only===true;
   const note=(stage==='reading'||record.status==='failed')?'':s?.state||s?.error||record.error_message||
     (s?.stale?'Состав материалов изменился. Для выгрузки обновите отчёт.':record.workflow?.message||record.verification_message);
+  const decision=!s?.stale&&s?.report?.identity_review?.selection;
   const log=active&&record.workflow?.progress;
   const elapsed=log?Math.floor(log.seconds/60)+' мин '+(log.seconds%60)+' с':'';
   const warning=stage==='report'&&['review','failed'].includes(record.verification_state);
@@ -65,7 +66,7 @@ export function progressHTML(record,s,tab){
     ${steps?`<ol>${steps}</ol>`:`<strong>${title}</strong>`}
     ${warning?`<span>${esc(record.verification_message||'Компания не подтверждена.')} Анализ документов продолжается.</span>`:''}
     ${registry?`<span>Чеко подтвердил ИНН ${esc(registry)}. ${record.verification.profile.domain?'':'Рынок изучаем по презентации.'}</span>`:''}
-    ${note&&note!==labels[stage]?`<span>${esc(note)}</span>`:''}
+    ${decision&&stage==='review'&&!s.error&&!s.state?'<span>Получателя указал аналитик. Проверьте условия сделки.</span>':note&&note!==labels[stage]?`<span>${esc(note)}</span>`:''}
     ${log?`<span>В работе ${elapsed} · Сохранено результатов: ${Number(log.completed)}${log.partial?' · Требуют проверки: '+Number(log.partial):''}</span>
       ${log.heartbeat>45?'<span>Сервер давно не обновлял статус. Проверяем связь.</span>':''}`:''}
     ${stage==='reading'||record.status==='failed'?renderProgress(record):''}
@@ -306,7 +307,7 @@ export async function openVenture(main,id,tab='report'){
       run('Ищу юрлицо и обновляю отчёт…',()=>autoVerify(id)):
       run('Готовим отчёт…',()=>projectRequest(id,'/report','POST'));
     bindAttachments(content,id,s,memory.files,run,noRedraw);
-    bindReport(content,id,s);
+    bindReport(content,id,s,run);
     bindSources();
     expandFiles=false;
 

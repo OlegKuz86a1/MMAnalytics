@@ -61,6 +61,12 @@ def prepare(folder, record, docs, report, packet=None):
         )
         or {}
     )
+    if report.get("slide_reading"):
+        from . import visual_evidence
+
+        extra = visual_evidence.load(folder, report, docs)
+        if extra:
+            visual_evidence.add_to_report({"investment": reading}, extra)
     memo = reading.get("memo") or {}
     if review and not memo.get("automatic"):
         raise ValueError("missing reviewed memo")

@@ -930,6 +930,19 @@ def export(report):
     doc.add_paragraph(
         "Сведения из документов отражают заявления авторов. Внешние сведения требуют проверки."
     )
+    if visual := report.get("visual"):
+        from .slide_vision import KINDS
+
+        doc.add_heading("Данные со слайдов", 2)
+        doc.add_paragraph(
+            f"Обработано {visual['scanned']} из {visual['total']} слайдов. "
+            "Это сведения из презентации. Логотип сам по себе не подтверждает работу или поставку."
+        )
+        for row in sorted(visual["rows"], key=lambda x: x["page"]):
+            line = doc.add_paragraph()
+            line.add_run(KINDS[row["kind"]] + ". " + row["label"] + " — ").bold = True
+            line.add_run(row["value"])
+            _investment_sources(line, row["sources"])
     if finance_only:
         investment_block(doc, report.get("investment") or {}, finance_only=True)
         return _docx_bytes(doc)

@@ -37,6 +37,7 @@ dependencies = [
 
 [project.optional-dependencies]
 mcp = ["mcp==1.30.0"]
+graph = ["langgraph==1.2.25"]
 dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=0.23.0",

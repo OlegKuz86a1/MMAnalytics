@@ -1,0 +1,32 @@
+services:
+  models:
+    image: mma-dev-api:local
+    pull_policy: never
+    network_mode: service:api
+    depends_on:
+      api:
+        condition: service_healthy
+    init: true
+    user: "0:0"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    cap_add: ["DAC_OVERRIDE"]
+    read_only: true
+    tmpfs:
+      - /tmp:mode=0700
+    volumes:
+      - ./.mma-dev/models_ed25519:/run/key:ro
+      - ./scripts/macos/known_hosts:/run/pin:ro
+    # The key is dedicated to these two tunnels and never mounted in the API or UI.
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        cp /run/key /tmp/key
+        exec ssh -F /dev/null -nNT -i /tmp/key -o IdentitiesOnly=yes \
+          -o UserKnownHostsFile=/run/pin -o GlobalKnownHostsFile=/dev/null \
+          -o StrictHostKeyChecking=yes -o BatchMode=yes -o ForwardAgent=no \
+          -o ConnectTimeout=8 -o ExitOnForwardFailure=yes \
+          -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
+          -L 127.0.0.1:8090:127.0.0.1:8090 -L 127.0.0.1:18096:127.0.0.1:18096 \
+          datapuls@192.168.1.250

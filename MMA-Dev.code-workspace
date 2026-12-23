@@ -1,0 +1,59 @@
+{
+  "folders": [
+    {
+      "path": "."
+    }
+  ],
+  "extensions": {
+    "recommendations": [
+      "ms-python.python",
+      "ms-python.debugpy"
+    ]
+  },
+  "settings": {
+    "python.analysis.extraPaths": [
+      "./backend/osint-agent/src"
+    ],
+    "files.exclude": {
+      "**/.mma-dev": true
+    }
+  },
+  "launch": {
+    "version": "0.2.0",
+    "configurations": [
+      {
+        "name": "MMA — Python в Docker",
+        "type": "debugpy",
+        "request": "attach",
+        "connect": {
+          "host": "127.0.0.1",
+          "port": 15678
+        },
+        "pathMappings": [
+          {
+            "localRoot": "${workspaceFolder}/backend/osint-agent",
+            "remoteRoot": "/work/backend/osint-agent"
+          }
+        ],
+        "justMyCode": true
+      },
+      {
+        "name": "MMA — Python на Mac",
+        "type": "debugpy",
+        "request": "attach",
+        "connect": {
+          "host": "127.0.0.1",
+          "port": 15678
+        },
+        "justMyCode": true
+      },
+      {
+        "name": "MMA — интерфейс в Chrome",
+        "type": "chrome",
+        "request": "launch",
+        "url": "http://127.0.0.1:15178/#new",
+        "webRoot": "${workspaceFolder}/front"
+      }
+    ]
+  }
+}
