@@ -1,8 +1,10 @@
+import base64
 import argparse
 import http.client
 import json
 import sys
 import time
+from pathlib import Path
 from http.cookies import SimpleCookie
 from urllib.parse import urlsplit
 
@@ -26,12 +28,15 @@ class Gateway:
         self.port = port
         self.origin = origin
         self.cookie = ""
+        self.auth = None
 
     def call(self, path, method="GET", status=200, timeout=8):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         headers = {"Origin": self.origin}
         if method != "GET":
             headers["X-Demo"] = "1"
+        if self.auth:
+            headers["Authorization"] = self.auth
         if self.cookie:
             headers["Cookie"] = self.cookie
         try:
@@ -64,7 +69,10 @@ class Gateway:
                 time.sleep(2)
                 continue
             check(state["model"] == args.model, "На стенде выбран другой профиль модели")
-            check(state["liveEnabled"] is args.live, "На стенде выбран другой режим запуска")
+            if getattr(args, "workspace", False):
+                check(state.get("workspace") is True, "Ожидается закрытый кабинет")
+            else:
+                check(state["liveEnabled"] is args.live, "На стенде выбран другой режим запуска")
             check(type(state["busy"]) is bool, "Нет признака занятости")
             if state["ready"] is True and not state["busy"]:
                 return
@@ -118,6 +126,16 @@ def run(args):
           and not site.path and not site.query and not site.fragment, "Недопустимый Origin")
     client = Gateway(args.port, args.origin)
     client.wait(args)
+    if getattr(args, "workspace", False):
+        check(args.origin == f"http://127.0.0.1:{args.port}", "Проверьте адрес кабинета")
+        client.call("/", status=401)
+        client.call("/api/v1/pitchdeck/status", status=401)
+        password = (Path(__file__).resolve().parent.parent / "credentials/workspace_password").read_bytes()
+        client.auth = "Basic " + base64.b64encode(b"analyst:" + password).decode("ascii")
+        check(b"MacroMind" in client.call("/"), "Не найден интерфейс кабинета")
+        check(isinstance(client.call("/api/v1/pitchdeck/status"), dict), "Обработка документов недоступна")
+        print("Проверены авторизация, интерфейс рабочего кабинета и доступ к обработчику")
+        return
     index = client.call("/")
     check(b"MacroMind" in index and b"<script" in index, "Интерфейс демоверсии не найден")
     check(client.call(SESSION)["active"] is False, "Неожиданная активная сессия")
@@ -149,6 +167,7 @@ def main():
     parser.add_argument("--origin", required=True)
     parser.add_argument("--model", required=True, choices=["qwen4", "qwen3.5:27b-q4_K_M"])
     parser.add_argument("--live", required=True, choices=["true", "false"])
+    parser.add_argument("--workspace", action="store_true")
     parser.add_argument("--infer", action="store_true")
     args = parser.parse_args()
     args.live = args.live == "true"

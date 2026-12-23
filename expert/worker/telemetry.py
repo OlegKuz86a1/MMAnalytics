@@ -85,3 +85,31 @@ def measure(operation, *, event_type="stage.check", source=None, model=None):
 def encode(rows):
     data = json.dumps(rows, separators=(",", ":"), ensure_ascii=True).encode()
     return base64.urlsafe_b64encode(gzip.compress(data, mtime=0)).decode("ascii").rstrip("=")
+
+
+def inference_events(rows):
+    if not isinstance(rows, list) or len(rows) > 54:
+        raise ValueError("Invalid timing count")
+    for row in rows:
+        kind, model = {
+            "models.load": ("stage.check", None),
+            "gliner.load": ("stage.check", "gliner2.5-multi-v1"),
+            "nli.load": ("stage.check", "mdeberta-v3-base-finetuned"),
+            "extract.entities": ("model.call", "gliner2.5-multi-v1"),
+            "classify.status": ("model.call", "mdeberta-v3-base-finetuned"),
+        }[row["operation"]]
+        if (
+            set(row) != {"event_type", "operation", "model", "document_id", "occurred_at",
+                         "duration_ms", "status", "error_code"}
+            or row["event_type"] != kind
+            or row["model"] != model
+            or row["document_id"] not in {None, "D17-1", "D17-2", "D17-3", "D17-4"}
+            or row["status"] not in {"success", "failure"}
+            or row["error_code"] not in {None, "TIMEOUT", "CANCELLED", "INVALID_STRUCTURE",
+                                          "INVALID_VALUE", "FILE_ERROR", "INTERNAL_ERROR"}
+            or type(row["duration_ms"]) is not int
+            or not 0 <= row["duration_ms"] < 86400000
+            or datetime.fromisoformat(row["occurred_at"]).tzinfo != UTC
+        ):
+            raise ValueError("Invalid timing")
+    return rows

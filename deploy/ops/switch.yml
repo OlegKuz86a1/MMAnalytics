@@ -7,9 +7,15 @@
       ansible.builtin.command:
         argv: [docker, compose, --project-name, "mma-expert-{{ target }}", -f, "{{ directory }}/compose.json", up, --detach, --no-build, --pull, never, --remove-orphans]
       changed_when: true
+      when: component == 'all'
+    - name: Replace a single application service
+      ansible.builtin.command:
+        argv: [docker, compose, --project-name, "mma-expert-{{ target }}", -f, "{{ directory }}/compose.json", up, --detach, --no-deps, --no-build, --pull, never, "{{ component }}"]
+      changed_when: true
+      when: component in ['gateway', 'worker', 'inference']
     - name: Verify the browser and business flow
       ansible.builtin.command:
-        argv: "{{ [ansible_playbook_python, directory + '/smoke.py', '--port', port | string, '--model', model, '--origin', origin, '--live', live | ternary('true','false')] + (infer | ternary(['--infer'], [])) }}"
+        argv: "{{ [ansible_playbook_python, directory + '/smoke.py', '--port', port | string, '--model', model, '--origin', origin, '--live', live | ternary('true','false')] + ((target == 'workspace') | ternary(['--workspace'], [])) + (infer | ternary(['--infer'], [])) }}"
       changed_when: false
     - name: Configure read access after the application has migrated its schema
       ansible.builtin.command:

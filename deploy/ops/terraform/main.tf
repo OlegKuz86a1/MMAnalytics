@@ -1,3 +1,12 @@
+variable "providers_enabled" {
+  type    = list(string)
+  default = []
+  validation {
+    condition     = alltrue([for k in var.providers_enabled : contains(["checko", "exa", "tavily"], k)])
+    error_message = "Unknown registry or search service."
+  }
+}
+
 variable "hostname" {
   type    = string
   default = "example.invalid"
@@ -19,8 +28,8 @@ variable "llm_port" {
 variable "target" {
   type = string
   validation {
-    condition     = contains(["demo", "production"], var.target)
-    error_message = "Choose demo or production."
+    condition     = contains(["demo", "production", "workspace"], var.target)
+    error_message = "Choose demo, production or workspace."
   }
 }
 
@@ -84,9 +93,29 @@ variable "weights" {
 }
 
 locals {
-  public = var.target == "production"
-  port   = local.public ? 18180 : 18181
-  origin = local.public ? "https://${var.hostname}" : "http://127.0.0.1:18181"
+  public        = var.target == "production"
+  workspace     = var.target == "workspace"
+  port          = local.public ? 18180 : (local.workspace ? 18182 : 18181)
+  registry_keys = [for k in var.providers_enabled : "provider_${k}" if local.workspace]
+  registry_env  = { for k in var.providers_enabled : "MMA_DECK_${upper(k)}_API_KEY_FILE" => "/run/secrets/provider_${k}" if local.workspace }
+  workspace_gateway = {
+    MMA_WORKSPACE_ENABLED       = "true"
+    MMA_WORKSPACE_USER          = "analyst"
+    MMA_WORKSPACE_PASSWORD_FILE = "/run/secrets/workspace_password"
+    MMA_WORKSPACE_KEY_FILE      = "/run/secrets/workspace_key"
+  }
+  workspace_worker = {
+    MMA_WORKSPACE_ENABLED       = "true"
+    MMA_WORKSPACE_KEY_FILE      = "/run/secrets/workspace_key"
+    MMA_DECK_AUTO               = contains(var.providers_enabled, "checko") ? "1" : "0"
+    MMA_AUDIT_DATABASE_URL_FILE = "/run/secrets/workspace_db"
+    MMA_AUDIT_HMAC_KEY_FILE     = "/run/secrets/workspace_hmac"
+    PITCHDECK_DATA_DIR          = "/data/pitchdeck"
+    MMA_PUBLIC_RESEARCH_DIR     = "/data/public-research"
+    KNOWLEDGE_OBJECTS_ROOT      = "/data/knowledge-objects"
+    MARKET_DB_PATH              = "/data/market.db"
+  }
+  origin = local.public ? "https://${var.hostname}" : "http://127.0.0.1:${local.port}"
   common = {
     restart      = "unless-stopped"
     read_only    = true
@@ -103,7 +132,7 @@ locals {
     ports       = ["127.0.0.1:${local.port}:8080"]
     networks    = concat(["edge", "analysis"], var.persistent ? ["storage"] : [])
     depends_on  = { for key, wait in { db = "service_healthy", redis = "service_healthy", provision = "service_completed_successfully" } : key => { condition = wait } if var.persistent }
-    secrets     = var.persistent ? local.gateway_secrets : []
+    secrets     = var.persistent ? concat(local.gateway_secrets, local.workspace ? ["workspace_password", "workspace_key"] : []) : []
     cpus        = 1.5
     mem_limit   = "768m"
     environment = merge({
@@ -121,12 +150,32 @@ locals {
       DEMO_QUEUE             = "4"
       DEMO_TIMEOUT_SECONDS   = "210"
       JAVA_TOOL_OPTIONS      = "-XX:MaxRAMPercentage=65 -XX:ActiveProcessorCount=2"
-    }, { for k, v in local.persistent_environment : k => v if var.persistent })
+    }, { for k, v in local.persistent_environment : k => v if var.persistent }, { for k, v in local.workspace_gateway : k => v if local.workspace })
   })
   worker = merge(local.common, {
-    image       = "mma-expert-worker:${var.release}"
+    image             = "mma-expert-worker:${var.release}"
+    pull_policy       = "never"
+    networks          = concat(["analysis", "inference_api"], local.workspace ? ["audit", "sources"] : [])
+    depends_on        = ["inference"]
+    cpus              = 3
+    mem_limit         = local.workspace ? "4g" : "2g"
+    stop_grace_period = "45s"
+    secrets           = local.workspace ? concat(["workspace_key", "workspace_db", "workspace_hmac"], local.registry_keys) : []
+    volumes           = local.workspace ? ["workspace_data:/data"] : []
+    environment = merge({
+      MMA_INFERENCE_URL   = "http://inference:8100"
+      DEMO_MODEL          = var.model
+      DEMO_MODEL_REVISION = var.revision
+      DEMO_GLINER         = tostring(var.gliner)
+      DEMO_NLI            = tostring(var.nli)
+      DEMO_CONCURRENCY    = tostring(var.concurrency)
+      DEMO_LLM_TIMEOUT    = "180"
+    }, local.registry_env, { for k, v in local.workspace_worker : k => v if local.workspace })
+  })
+  inference = merge(local.common, {
+    image       = "mma-expert-inference:${var.release}"
     pull_policy = "never"
-    networks    = ["analysis"]
+    networks    = ["inference_api", "runtime"]
     depends_on  = ["model"]
     cpus        = 4
     mem_limit   = var.gliner || var.nli ? "10g" : "2g"
@@ -164,7 +213,7 @@ locals {
   })
   bridge = {
     model = merge(local.proxy, {
-      networks   = ["analysis"]
+      networks   = ["runtime"]
       depends_on = ["loopback"]
       volumes    = ["./model.conf:/etc/nginx/nginx.conf:ro", "bus:/bus:ro"]
     })
@@ -172,14 +221,20 @@ locals {
       network_mode = "host"
       volumes      = ["./loopback.conf:/etc/nginx/nginx.conf:ro", "bus:/bus"]
     })
-    worker = local.worker
+    worker    = local.worker
+    inference = local.inference
   }
   stack = {
     name     = "mma-expert-${var.target}"
     services = merge({ gateway = local.gateway }, { for k, v in local.bridge : k => v if var.live }, { for k, v in local.databases : k => v if var.persistent })
     secrets  = { for name in local.all_secrets : name => { file = "../credentials/${name}" } if var.persistent }
-    networks = merge({ edge = {}, analysis = { internal = true } }, { for k, v in { storage = { internal = true }, localdb = {} } : k => v if var.persistent })
-    volumes  = { for k in concat(var.live ? ["bus"] : [], var.persistent ? ["db_data", "object_data", "redis_data"] : []) : k => {} }
+    networks = merge(
+      { edge = {}, analysis = { internal = true } },
+      { for k in ["inference_api", "runtime"] : k => { internal = true } if var.live },
+      { for k, v in { audit = { internal = true }, sources = {} } : k => v if local.workspace },
+      { for k, v in { storage = { internal = true }, localdb = {} } : k => v if var.persistent }
+    )
+    volumes = { for k in concat(local.workspace ? ["workspace_data"] : [], var.live ? ["bus"] : [], var.persistent ? ["db_data", "object_data", "redis_data"] : []) : k => {} }
   }
 }
 
@@ -188,6 +243,10 @@ resource "local_file" "stack" {
   content         = jsonencode(local.stack)
   file_permission = "0600"
   lifecycle {
+    precondition {
+      condition     = !local.workspace || (var.live && var.persistent && var.model == "qwen4" && !var.gliner && !var.nli && var.llm_port == 8090)
+      error_message = "Workspace requires persistent storage and the local qwen4 OpenAI endpoint."
+    }
     precondition {
       condition     = !local.public || !endswith(var.hostname, ".invalid")
       error_message = "Production requires a configured public hostname."

@@ -105,3 +105,4 @@ Thumbs.db
 *.tfvars*
 *.tfplan
 **/.terraform/
+/expert/gateway/src/main/resources/workspace/

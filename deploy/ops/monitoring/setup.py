@@ -127,7 +127,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("component", choices=("prometheus", "grafana", "audit"))
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--db-port", type=int, default=15432, choices=(15432, 15433))
+    parser.add_argument("--db-port", type=int, default=15432, choices=(15432, 15433, 15434))
     args = parser.parse_args()
     require(os.getuid() != 0, "Run as the monitoring user")
     os.umask(0o077)

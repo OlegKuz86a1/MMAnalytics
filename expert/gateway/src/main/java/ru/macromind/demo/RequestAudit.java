@@ -8,12 +8,14 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 @Component
 @Order(10)
+@ConditionalOnProperty(name = "mma.workspace.enabled", havingValue = "false", matchIfMissing = true)
 class RequestAudit extends OncePerRequestFilter {
     private final AuditJournal journal;
     private final DemoSettings settings;

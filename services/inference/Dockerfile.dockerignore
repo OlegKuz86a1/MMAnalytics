@@ -1,0 +1,12 @@
+**
+!expert/
+!expert/worker/
+!expert/worker/telemetry.py
+!services/
+!services/inference/
+!services/inference/app.py
+!services/inference/schemas.py
+!services/inference/research.py
+!services/inference/requirements*.txt
+!services/inference/tests/
+!services/inference/tests/*.py

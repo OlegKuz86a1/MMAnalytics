@@ -25,6 +25,7 @@
 
 * [Java и Spring Boot](gateway/src/main/java/ru/macromind/demo/) управляют гостевыми сеансами, очередью, доступом к PDF и выдачей результатов.
 * [Python и FastAPI](worker/app.py) читают учебные PDF. [Модуль проверки](worker/analysis.py) передаёт модели сначала три документа, затем четыре. Он сверяет цитаты, числа и ссылки на документы. Для подтверждения оплаты дополнительно проверяет номер счёта и исполнение операции.
+* [Сервис моделей](../services/inference/app.py) вызывает Qwen и при необходимости загружает локальные веса GLiNER2 и mDeBERTa. Его API доступен только обработчику документов.
 * [Интерфейс](../front/src/expert/) показывает выводы и первоисточники. Перед использованием результата аналитик сверяет их сам.
 
 Сценарий ограничен одним учебным договором. Загрузка своих документов, запросы в реестры и доступ к рабочим проектам здесь отсутствуют. На этом примере нельзя оценить точность модели на других сделках или экономию времени фонда.
@@ -45,26 +46,38 @@ docker run --rm -p 127.0.0.1:8080:8080 \
 
 ## Локальный расчёт с Qwen 27B
 
-Для этого варианта остановите контейнер выше. Потребуются Python 3.12, Node.js 22, JDK 21, Maven 3.9 и работающая на том же компьютере Ollama с уже установленной моделью `qwen3.5:27b-q4_K_M`. Проверьте точное имя через `ollama list`. Оба процесса ниже запускаются на одном компьютере в отдельных терминалах.
+Для этого варианта остановите контейнер выше. Потребуются Python 3.12, Node.js 22, JDK 21, Maven 3.9 и работающая на том же компьютере Ollama с уже установленной моделью `qwen3.5:27b-q4_K_M`. Проверьте точное имя через `ollama list`. Запускайте три процесса на одном компьютере в отдельных терминалах из корня проекта.
 
-**Терминал 1.** Создайте окружение и запустите обработчик документов.
+**Терминал 1.** Создайте окружение и запустите сервис моделей.
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r expert/worker/requirements.txt pytest==8.4.2
+python -m pip install -r expert/worker/requirements.txt -r services/inference/requirements.txt pytest==8.4.2
 export PYTHONPATH="$PWD/backend/osint-agent/src"
 export DEMO_MODEL='qwen3.5:27b-q4_K_M'
 export DEMO_ENGINE=ollama
 export DEMO_LLM_URL=http://127.0.0.1:11434/v1
 export DEMO_LLM_TIMEOUT=180
 export DEMO_GLINER=false DEMO_NLI=false
+python -m uvicorn services.inference.app:app --host 127.0.0.1 --port 8100 --no-access-log --no-proxy-headers
+```
+
+[Сервис моделей](http://127.0.0.1:8100/health) должен вернуть `ready=true`. В режиме Ollama он использует `/api/tags` и `/api/chat`. Для проверки весов до запуска задайте `DEMO_MODEL_REVISION` равным полному значению `digest` нужной модели из локального `/api/tags`. Без него проверяется только имя.
+
+**Терминал 2.** Запустите обработчик документов.
+
+```bash
+source .venv/bin/activate
+export PYTHONPATH="$PWD/backend/osint-agent/src"
+export DEMO_MODEL='qwen3.5:27b-q4_K_M'
+export MMA_INFERENCE_URL=http://127.0.0.1:8100
 python -m uvicorn expert.worker.app:app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
 ```
 
-В [состоянии обработчика](http://127.0.0.1:8000/health) проверьте `ready: true` и имя модели. При `DEMO_ENGINE=ollama` обработчик заменяет суффикс `/v1` на `/api/` и вызывает собственные методы Ollama `tags` и `chat`. Чтобы зафиксировать версию весов, до запуска задайте `DEMO_MODEL_REVISION` равным полному значению `digest` нужной модели из локального `/api/tags`. Без него проверяется только имя.
+В [состоянии обработчика](http://127.0.0.1:8000/health) проверьте `ready: true` и имя модели.
 
-**Терминал 2.** Соберите интерфейс и Java-приложение. В этом варианте Java читает собранные файлы из `front/dist-expert`.
+**Терминал 3.** Соберите интерфейс и Java-приложение. В этом варианте Java читает собранные файлы из `front/dist-expert`.
 
 ```bash
 (
@@ -90,8 +103,8 @@ java -jar expert/gateway/target/expert-gateway.jar \
 | Переменная | Значение или пример | Назначение |
 |---|---|---|
 | `DEMO_LIVE` | `false` по умолчанию | Включает кнопку запуска при значении `true` |
-| `DEMO_MODEL` | `qwen3.5:27b-q4_K_M` | Должна совпадать у Java и Python. В обоих процессах укажите её явно, иначе применяется `qwen4` |
-| `DEMO_CONCURRENCY`, `DEMO_QUEUE` | `1`, `4` | Одновременные расчёты и места в очереди Java. Установите одинаковую параллельность в обоих процессах |
+| `DEMO_MODEL` | `qwen3.5:27b-q4_K_M` | Должна совпадать во всех трёх сервисах. Для каждого из них укажите её явно, иначе применяется `qwen4` |
+| `DEMO_CONCURRENCY`, `DEMO_QUEUE` | `1`, `4` | Одновременные расчёты и места в очереди Java. Установите одинаковую параллельность во всех трёх сервисах |
 | `DEMO_SESSION_MINUTES`, `DEMO_SESSIONS` | `30`, `128` | Срок от входа и максимальное число гостевых сеансов. Обновление страницы срок не продлевает |
 | `DEMO_STARTS_PER_MINUTE`, `DEMO_RUNS_PER_HOUR` | `5`, `3` | Ограничения на новые сеансы и запуски с одного IP-адреса |
 | `DEMO_LLM_TIMEOUT`, `DEMO_TIMEOUT_SECONDS` | `180`, `210` | Секунды на обработку обеих версий в Python и ожидание ответа в Java. Для медленной модели увеличьте оба значения, оставив Java запас |
@@ -101,7 +114,14 @@ java -jar expert/gateway/target/expert-gateway.jar \
 
 В режиме Ollama используются `seed=42`, `temperature=0`, `num_ctx=8192`, `num_predict=1200` и ответ по JSON-схеме. Для повторной проверки сохраните имя модели, версию весов и настройки. Одинаковый seed сам по себе не гарантирует совпадения текстов.
 
-Дополнительные модели GLiNER2 и mDeBERTa требуют PyTorch, [зависимостей NLP](worker/requirements-nlp.txt) и заранее подготовленных локальных весов. [Модуль обработки](worker/research.py) проверяет контрольные суммы и не скачивает веса. GLiNER2 выделяет компанию, клиента и номер договора. mDeBERTa оценивает, представлен ли числовой показатель в тексте как достигнутый результат. При уверенности ниже 0,90 или длине входа более 512 токенов статус дополнительно оценивает Qwen. В режиме расчёта Qwen сверяет документы даже при отключённых вспомогательных моделях.
+Дополнительные модели GLiNER2 и mDeBERTa требуют PyTorch, [зависимостей NLP](../services/inference/requirements-nlp.txt) и заранее подготовленных локальных весов. [Загрузчик моделей](../services/inference/research.py) проверяет контрольные суммы и не скачивает веса. GLiNER2 выделяет компанию, клиента и номер договора. mDeBERTa оценивает, представлен ли числовой показатель в тексте как достигнутый результат. При уверенности ниже 0,90 или длине входа более 512 токенов статус дополнительно оценивает Qwen. В режиме расчёта Qwen сверяет документы даже при отключённых вспомогательных моделях.
+
+Для загрузки весов укажите `DEMO_WEIGHTS_DIR` в первом терминале. В нём должны быть каталоги `gliner` и `nli`. Включите нужные модели через `DEMO_GLINER` и `DEMO_NLI`. Проверить веса без вызова Qwen можно из корня проекта в окружении с установленными PyTorch и зависимостями NLP.
+
+```bash
+PYTHONPATH="$PWD/backend/osint-agent/src" python -m services.inference.verify_weights \
+  --gliner "$DEMO_WEIGHTS_DIR/gliner" --nli "$DEMO_WEIGHTS_DIR/nli"
+```
 
 ## Локальные тесты
 
@@ -111,7 +131,7 @@ java -jar expert/gateway/target/expert-gateway.jar \
 (cd front && node --test tests/expert.test.js)
 mvn -B -ntp -f expert/gateway/pom.xml test
 source .venv/bin/activate
-PYTHONPATH="$PWD/backend/osint-agent/src" python -m pytest -q expert/worker/tests
+PYTHONPATH="$PWD/backend/osint-agent/src" python -m pytest -q expert/worker/tests services/inference/tests
 ```
 
 Тесты проверяют структуру отчёта, разделение версий, доступ к документам, лимиты сеансов и правила сверки. Python читает настоящие учебные PDF, а ответы модели задаются в тестах. Для проверки самой Qwen нужен отдельный запуск с сопоставлением результата и документов по таблице выше.

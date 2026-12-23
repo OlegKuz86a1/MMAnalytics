@@ -4,7 +4,7 @@ variable "persistent" {
 }
 
 locals {
-  db_host_port = local.public ? 15432 : 15433
+  db_host_port = local.public ? 15432 : (local.workspace ? 15434 : 15433)
   persistent_environment = {
     MMA_PERSISTENCE         = "true"
     SPRING_PROFILES_ACTIVE  = "persistent"
@@ -23,7 +23,11 @@ locals {
   gateway_secrets = ["db_gateway", "redis_password", "s3_access", "s3_secret"]
   store_secrets   = ["s3_admin", "s3_admin_key"]
   db_secrets      = ["db_admin", "db_gateway", "db_writer", "db_grafana"]
-  all_secrets     = toset(concat(local.gateway_secrets, local.store_secrets, local.db_secrets, ["redis_config"]))
+  all_secrets = toset(concat(
+    local.gateway_secrets, local.store_secrets, local.db_secrets, ["redis_config"],
+    local.workspace ? ["workspace_key", "workspace_password", "workspace_db", "workspace_hmac"] : [],
+    local.registry_keys
+  ))
   stateful = merge(local.common, {
     networks  = ["storage"]
     cpus      = 1
@@ -40,7 +44,7 @@ locals {
   databases = {
     db = merge(local.stateful, {
       image    = "pgvector/pgvector:pg16"
-      networks = ["storage", "localdb"]
+      networks = concat(["storage", "localdb"], local.workspace ? ["audit"] : [])
       ports    = ["127.0.0.1:${local.db_host_port}:5432"]
       tmpfs    = concat(local.common.tmpfs, ["/var/run/postgresql:mode=3777,size=16m,noexec,nosuid"])
       environment = {

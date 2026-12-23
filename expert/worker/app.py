@@ -6,74 +6,66 @@ import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from time import monotonic
-from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import FastAPI, HTTPException, Response
 
 from .analysis import analyze, load_documents, policy_version
-from .research import GLINER_SHA, NLI_SHA, LocalResearch
-from .telemetry import collect, encode, measure
+from .research import inputs, predictions
+from .telemetry import collect, encode, inference_events, measure
 
 LOG = logging.getLogger("uvicorn.error")
 ALLOWED_MODELS = {"qwen4", "qwen3.5:27b-q4_K_M"}
 
 
-def flag(name):
-    value = os.getenv(name, "false").strip().lower()
-    if value not in {"true", "false"}:
+def optional_flag(name):
+    value = os.getenv(name)
+    if value is None:
+        return None
+    if value.strip().lower() not in {"true", "false"}:
         raise ValueError(f"{name} must be true or false")
-    return value == "true"
+    return value.strip().lower() == "true"
 
 
 @dataclass(frozen=True)
 class Settings:
     model: str = "qwen4"
-    llm_url: str = "http://model:8090/v1"
-    revision: str = "unverified"
-    gliner: bool = False
-    nli: bool = False
+    inference_url: str = "http://inference:8100"
     concurrency: int = 1
     timeout: int = 180
-    engine: str = "auto"
-
-    @property
-    def use_ollama(self):
-        return self.engine == "ollama" or (
-            self.engine == "auto" and self.llm_url == "http://127.0.0.1:11434/v1"
-        )
+    revision: str | None = None
+    gliner: bool | None = None
+    nli: bool | None = None
 
     def __post_init__(self):
-        if self.model not in ALLOWED_MODELS or not re.fullmatch(
-            r"[a-zA-Z0-9._:-]{1,128}", self.revision
+        if self.model not in ALLOWED_MODELS or (
+            self.revision is not None and not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", self.revision)
         ):
             raise ValueError("Invalid model profile")
-        if self.engine not in {"auto", "openai", "ollama"}:
-            raise ValueError("Invalid local LLM engine")
-        endpoint = urlsplit(self.llm_url)
-        if (
-            endpoint.scheme != "http"
-            or endpoint.netloc not in {"model:8090", "127.0.0.1:8090", "127.0.0.1:11434"}
-            or endpoint.path != "/v1"
-            or endpoint.query
-            or endpoint.fragment
-        ):
-            raise ValueError("Invalid local LLM URL")
+        if self.inference_url not in {"http://inference:8100", "http://127.0.0.1:8100"}:
+            raise ValueError("Invalid local inference URL")
         if not (1 <= self.concurrency <= 3 and 1 <= self.timeout <= 1800):
             raise ValueError("Invalid worker limits")
+
+    def matches(self, health):
+        return (
+            health["model"] == self.model
+            and (self.revision is None or health.get("revision") == self.revision)
+            and (self.gliner is None or health.get("gliner") is self.gliner)
+            and (self.nli is None or health.get("nli") is self.nli)
+        )
 
     @classmethod
     def from_env(cls):
         return cls(
             model=os.getenv("DEMO_MODEL", cls.model),
-            llm_url=os.getenv("DEMO_LLM_URL", cls.llm_url).rstrip("/"),
-            revision=os.getenv("DEMO_MODEL_REVISION") or cls.revision,
-            gliner=flag("DEMO_GLINER"),
-            nli=flag("DEMO_NLI"),
+            inference_url=os.getenv("MMA_INFERENCE_URL", cls.inference_url).rstrip("/"),
             concurrency=int(os.getenv("DEMO_CONCURRENCY", cls.concurrency)),
             timeout=int(os.getenv("DEMO_LLM_TIMEOUT", cls.timeout)),
-            engine=os.getenv("DEMO_ENGINE", cls.engine),
+            revision=os.getenv("DEMO_MODEL_REVISION") or None,
+            gliner=optional_flag("DEMO_GLINER"),
+            nli=optional_flag("DEMO_NLI"),
         )
 
 
@@ -81,48 +73,67 @@ class Engine:
     def __init__(self, settings, transport):
         self.settings = settings
         self.client = httpx.AsyncClient(
-            base_url=(
-                settings.llm_url.removesuffix("/v1") + "/api/"
-                if settings.use_ollama
-                else settings.llm_url + "/"
-            ),
+            base_url=settings.inference_url,
             trust_env=False,
             follow_redirects=False,
             timeout=settings.timeout,
             transport=transport,
         )
         self.slots = asyncio.Semaphore(settings.concurrency)
-        self.prepared = False
+        self.preparation_lock = asyncio.Lock()
+        self.documents = self.prepared_for = self.failed_instance = None
 
     def prepare(self):
         self.documents = load_documents()
-        with measure("models.load"):
-            research = LocalResearch(self.settings.gliner, self.settings.nli)
-        self.entities, self.labels = research.prepare(self.documents)
-        self.prepared = True
+
+    def set_preparation(self, events):
+        self.preparation = {
+            "X-MMA-Preparation": encode(events),
+            "X-MMA-Instance": str(uuid4()),
+        }
 
     async def ready(self):
-        if not self.prepared:
+        if self.documents is None:
             return False
         try:
-            reply = await self.client.get(
-                "tags" if self.settings.use_ollama else "models", timeout=4
-            )
-            reply.raise_for_status()
-            if self.settings.use_ollama:
-                return any(
-                    row["name"] == self.settings.model
-                    and (
-                        self.settings.revision == "unverified"
-                        or row["digest"] == self.settings.revision
-                    )
-                    for row in reply.json()["models"]
-                )
-            return any(row["id"] == self.settings.model for row in reply.json()["data"])
-        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            async with self.preparation_lock:
+                reply = await self.client.get("/health", timeout=4)
+                reply.raise_for_status()
+                health = reply.json()
+                if not self.settings.matches(health):
+                    return False
+                instance = str(UUID(health["instance"]))
+                if self.failed_instance == instance:
+                    return False
+                if self.prepared_for != instance:
+                    loading = inference_events(health["events"])
+                    if any(row["status"] == "failure" for row in loading):
+                        self.set_preparation(self.local_events + loading)
+                        self.failed_instance = instance
+                        return False
+                    if health["ready"] is not True:
+                        return False
+                    with collect(self.settings.model) as events:
+                        try:
+                            with measure("models.prepare"):
+                                data, groups = inputs(self.documents)
+                                reply = await self.client.post("/v1/prepare", json=data)
+                                result = reply.json()
+                                events.extend(inference_events(result.get("events", [])))
+                                reply.raise_for_status()
+                                if result["instance"] != instance:
+                                    raise ValueError("Model service restarted")
+                                self.entities, self.labels = predictions(
+                                    result, self.documents, groups, health["nli"]
+                                )
+                                self.prepared_for = instance
+                        finally:
+                            self.set_preparation(self.local_events + loading + events)
+                return health["ready"] is True
+        except (httpx.HTTPError, ValueError, LookupError, TypeError, AttributeError):
             return False
 
-    async def ask(self, instruction, inputs, schema):
+    async def ask(self, instruction, inputs, schema, instance):
         payload = {
             "model": self.settings.model,
             "messages": [
@@ -138,24 +149,11 @@ class Engine:
                 "json_schema": {"name": "dossier_evidence", "strict": True, "schema": schema},
             },
         }
-        if self.settings.use_ollama:
-            response = await self.client.post(
-                "chat",
-                json={
-                    "model": self.settings.model,
-                    "messages": payload["messages"],
-                    "stream": False,
-                    "think": False,
-                    "format": schema,
-                    "options": {"seed": 42, "temperature": 0, "num_ctx": 8192, "num_predict": 1200},
-                },
-            )
-            response.raise_for_status()
-            output = response.json()
-            if not output.get("done") or output.get("done_reason") != "stop":
-                raise ValueError("Incomplete Ollama response")
-            return json.loads(output["message"]["content"])
-        response = await self.client.post("chat/completions", json=payload)
+        response = await self.client.post(
+            "/v1/chat/completions", json=payload, headers={"X-MMA-Instance": instance}
+        )
+        if response.status_code in {429, 503, 504}:
+            raise HTTPException(response.status_code, "Модель недоступна.")
         response.raise_for_status()
         data = response.json()
         answer = data["choices"][0]
@@ -170,10 +168,15 @@ class Engine:
             with measure("model.ready"):
                 if not await self.ready():
                     raise HTTPException(503, "Модель недоступна.")
+            instance = self.prepared_for
+
+            async def ask(instruction, inputs, schema):
+                return await self.ask(instruction, inputs, schema, instance)
+
             start = monotonic()
             try:
                 versions = await asyncio.wait_for(
-                    analyze(self.ask, self.documents, self.entities, self.labels),
+                    analyze(ask, self.documents, self.entities, self.labels),
                     timeout=self.settings.timeout,
                 )
             except (TimeoutError, httpx.TimeoutException):
@@ -189,12 +192,10 @@ class Engine:
                 LOG.warning("analysis_failed cause=%s", type(exc).__name__)
                 raise HTTPException(502, "Не удалось проверить выводы модели.") from None
             LOG.info(
-                "analysis_complete model=%s revision=%s policy=%s gliner=%s nli=%s routed=%d total=%d seconds=%.3f",
+                "analysis_complete model=%s inference=%s policy=%s routed=%d total=%d seconds=%.3f",
                 self.settings.model,
-                self.settings.revision,
+                instance,
                 policy_version(),
-                GLINER_SHA if self.settings.gliner else "off",
-                NLI_SHA if self.settings.nli else "off",
                 sum(v is None for v in self.labels.values()),
                 len(self.labels),
                 monotonic() - start,
@@ -213,11 +214,10 @@ def create_app(settings=None, transport=None):
                         await asyncio.to_thread(engine.prepare)
                 except (OSError, ImportError, ValueError, LookupError, TypeError, RuntimeError, AttributeError):
                     LOG.error("preparation_failed cause=%s", events[0]["error_code"])
+            engine.local_events = events
+            engine.set_preparation(events)
             api.state.engine = engine
-            api.state.preparation = {
-                "X-MMA-Preparation": encode(events),
-                "X-MMA-Instance": str(uuid4()),
-            }
+            await engine.ready()
             yield
         finally:
             await engine.client.aclose()
@@ -230,9 +230,10 @@ def create_app(settings=None, transport=None):
 
     @api.get("/health")
     async def health(response: Response):
-        response.headers.update(api.state.preparation)
         engine = api.state.engine
-        return {"ready": await engine.ready(), "model": engine.settings.model}
+        ready = await engine.ready()
+        response.headers.update(engine.preparation)
+        return {"ready": ready, "model": engine.settings.model}
 
     @api.post("/analyze")
     async def run(response: Response):
