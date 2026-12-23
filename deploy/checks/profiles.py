@@ -38,15 +38,21 @@ def check(target, port, model, live, persistent):
         assert services["gateway"]["environment"]["DEMO_SECURE_COOKIE"] == str(target == "production").lower()
         assert all(service["read_only"] for service in services.values())
         assert not any("ports" in service for key, service in services.items() if key not in {"gateway", "db"})
+        assert json.loads((path / "release.json").read_text())["prepare_reader"] == persistent
+        assert (path / "prepare.sql").is_file() == persistent
+        assert not (path / "grafana").exists()
         if persistent:
             assert services["db"]["ports"] == [f"127.0.0.1:{15433 if target == 'demo' else 15432}:5432"]
             assert stack["networks"]["storage"]["internal"]
             assert all("storage" in services[name]["networks"] for name in ("redis", "gateway", "minio", "db"))
-            assert {"db_data", "object_data", "redis_data"} <= stack["volumes"].keys()
+            assert set(stack["volumes"]) == {"db_data", "object_data", "redis_data"} | ({"bus"} if live else set())
             assert services["gateway"]["environment"]["MMA_PERSISTENCE"] == "true"
             assert set(services["gateway"]["secrets"]) == {"db_gateway", "redis_password", "s3_access", "s3_secret"}
             assert all(value["file"] == "../credentials/" + key for key, value in stack["secrets"].items())
             assert (path / "init.sql").exists()
+            assert {k for k, v in services.items() if "db_grafana" in v.get("secrets", [])} == {"db"}
+            assert set(stack["secrets"]) == {key for service in services.values() for key in service.get("secrets", [])}
+            assert (path / "prepare.sql").read_bytes() == (release.OPS / "grafana/prepare.sql").read_bytes()
             services = {k: v for k, v in services.items() if k not in {"db", "redis", "minio", "provision"}}
         else:
             assert not stack["secrets"] and "storage" not in stack["networks"]

@@ -22,7 +22,7 @@ locals {
   }
   gateway_secrets = ["db_gateway", "redis_password", "s3_access", "s3_secret"]
   store_secrets   = ["s3_admin", "s3_admin_key"]
-  db_secrets      = ["db_admin", "db_gateway", "db_writer"]
+  db_secrets      = ["db_admin", "db_gateway", "db_writer", "db_grafana"]
   all_secrets     = toset(concat(local.gateway_secrets, local.store_secrets, local.db_secrets, ["redis_config"]))
   stateful = merge(local.common, {
     networks  = ["storage"]

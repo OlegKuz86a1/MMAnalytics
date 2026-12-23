@@ -74,6 +74,8 @@ def render(directory, variables, apply):
     for name in ("*.tf", "*.tftpl", ".terraform.lock.hcl"):
         for path in (OPS / "terraform").glob(name):
             shutil.copyfile(path, directory / path.name)
+    if variables.get("persistent"):
+        shutil.copyfile(OPS / "grafana" / "prepare.sql", directory / "prepare.sql")
     shutil.copyfile(OPS / "smoke.py", directory / "smoke.py")
     path = directory / "profile.tfvars.json"
     path.write_text(json.dumps(variables))
@@ -115,6 +117,13 @@ def ensure_audit_key(path):
         updated.replace(path)
 
 
+def validate_reader_key(path):
+    require(not path.is_symlink() and path.is_file() and path.stat().st_uid == os.getuid()
+            and path.stat().st_mode & 0o777 == 0o444 and path.stat().st_size == 64
+            and re.fullmatch(rb"[0-9a-f]{64}", path.read_bytes()),
+            "Restore the original database reader credential")
+
+
 def create_credentials(root, target):
     folder = root / "credentials"
     require(not any((path / ".git").exists() for path in (root, *root.parents)),
@@ -131,6 +140,7 @@ def create_credentials(root, target):
         staging = Path(tempfile.mkdtemp(dir=root))
         try:
             values = {key: secrets.token_hex(24) for key in names}
+            values["db_grafana"] = secrets.token_hex(32)
             values["s3_admin"] = secrets.token_hex(10)
             values["s3_access"] = secrets.token_hex(10)
             values["redis_config"] = ("bind 0.0.0.0\nprotected-mode yes\nappendonly yes\n"
@@ -157,6 +167,14 @@ def create_credentials(root, target):
                 and path.stat().st_mode & 0o777 == mode and path.stat().st_size > 0,
                 "Restore missing or invalid release credentials")
     ensure_audit_key(folder / "audit.env")
+    reader = folder / "db_grafana"
+    if not reader.exists() and not reader.is_symlink():
+        require(not any(read_profile(path).get("prepare_reader") for path in versions(root) if path),
+                "Restore the original database reader credential")
+        with reader.open("x") as stream:
+            stream.write(secrets.token_hex(32))
+        reader.chmod(0o444)
+    validate_reader_key(reader)
 
 
 def play(book, **values):
@@ -193,9 +211,14 @@ def ensure_idle(directory):
 
 def change(directory, target, infer):
     data = read_profile(directory)
+    prepare_reader = data.get("persistent", False) and data.get("prepare_reader", False)
     if data.get("persistent"):
         require((directory.parent / "credentials").is_dir(), "Restore the release credential directory")
+    if prepare_reader:
+        require((directory / "prepare.sql").is_file(), "Restore the database reader setup script")
+        validate_reader_key(directory.parent / "credentials/db_grafana")
     play("switch.yml", directory=str(directory), target=target, infer=infer and data["live"],
+         prepare_reader=prepare_reader,
          **{k: data[k] for k in ("model", "live", "origin", "port")})
 
 

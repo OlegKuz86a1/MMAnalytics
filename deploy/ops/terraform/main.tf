@@ -219,5 +219,5 @@ resource "local_file" "ingress" {
 }
 
 output "profile" {
-  value = { persistent = var.persistent, origin = local.origin, port = local.port, release = var.release, live = var.live, model = var.model, revision = var.revision, gliner = var.gliner, nli = var.nli, concurrency = var.concurrency }
+  value = { prepare_reader = var.persistent, persistent = var.persistent, origin = local.origin, port = local.port, release = var.release, live = var.live, model = var.model, revision = var.revision, gliner = var.gliner, nli = var.nli, concurrency = var.concurrency }
 }

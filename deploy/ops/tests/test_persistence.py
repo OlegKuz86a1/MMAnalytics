@@ -40,6 +40,10 @@ class PersistenceTest(unittest.TestCase):
         before = {p.name: p.read_bytes() for p in folder.iterdir()}
         self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
         self.assertEqual((folder / "audit.env").stat().st_mode & 0o777, 0o600)
+        self.assertEqual((folder / "db_grafana").stat().st_mode & 0o777, 0o444)
+        self.assertIsNotNone(re.fullmatch(rb"[0-9a-f]{64}", before["db_grafana"]))
+        self.assertFalse({"grafana_admin", "grafana_key"} & before.keys())
+        self.assertFalse(before["db_grafana"] in before["audit.env"])
         self.assertTrue(b"127.0.0.1:15433/mma_audit" in before["audit.env"])
         self.assertTrue(before["db_writer"] in before["audit.env"])
         self.assertFalse(before["db_gateway"] in before["audit.env"])
@@ -54,10 +58,63 @@ class PersistenceTest(unittest.TestCase):
         prod = (separate / "credentials/audit.env").read_bytes()
         self.assertTrue(b"127.0.0.1:15432/mma_audit" in prod)
         self.assertFalse(before["db_writer"] in prod)
+        self.assertTrue(before["db_grafana"] != (separate / "credentials/db_grafana").read_bytes())
         key = re.search(rb"(?m)^MMA_AUDIT_HMAC_KEY=([0-9a-f]{64})$", before["audit.env"])
         self.assertIsNotNone(key)
         self.assertFalse(key[1] in prod)
         self.assertTrue(b"MMA_AUDIT_HMAC_KEY=" in prod)
+
+    def test_upgrade_adds_only_database_reader_key_and_rollback_accepts_legacy(self):
+        release.create_credentials(self.root, "demo")
+        folder = self.root / "credentials"
+        reader = folder / "db_grafana"
+        reader.unlink()
+        original = {p.name: p.read_bytes() for p in folder.iterdir()}
+        legacy = self.root / "123456abcdef-1"
+        legacy.mkdir()
+        profile = dict(release=legacy.name, persistent=True, live=False, model="qwen4",
+                       port=18181, origin="http://127.0.0.1:18181")
+        (legacy / "release.json").write_text(json.dumps(profile))
+        release.record(self.root, legacy, None)
+        release.create_credentials(self.root, "demo")
+        self.assertTrue(original == {p.name: p.read_bytes() for p in folder.iterdir() if p != reader})
+        upgraded = reader.read_bytes()
+        self.assertIsNotNone(re.fullmatch(rb"[0-9a-f]{64}", upgraded))
+        release.create_credentials(self.root, "demo")
+        self.assertTrue(reader.read_bytes() == upgraded)
+        current = self.root / "123456abcdef-2"
+        current.mkdir()
+        profile.update(release=current.name, prepare_reader=True)
+        (current / "release.json").write_text(json.dumps(profile))
+        with patch.object(release, "play") as play:
+            with self.assertRaisesRegex(ValueError, "setup script"):
+                release.change(current, "demo", False)
+            play.assert_not_called()
+            (current / "prepare.sql").write_text("SELECT 1;")
+            release.change(current, "demo", False)
+            self.assertTrue(play.call_args.kwargs["prepare_reader"])
+            release.change(legacy, "demo", False)
+            self.assertFalse(play.call_args.kwargs["prepare_reader"])
+        release.record(self.root, legacy, current)
+        reader.unlink()
+        with self.assertRaisesRegex(ValueError, "reader credential"):
+            release.create_credentials(self.root, "demo")
+        self.assertFalse(reader.exists())
+
+    def test_invalid_reader_key_is_never_replaced(self):
+        release.create_credentials(self.root, "demo")
+        reader = self.root / "credentials/db_grafana"
+        reader.unlink()
+        reader.write_bytes(b"A" * 64)
+        reader.chmod(0o444)
+        with self.assertRaisesRegex(ValueError, "reader credential"):
+            release.create_credentials(self.root, "demo")
+        self.assertTrue(reader.read_bytes() == b"A" * 64)
+        reader.unlink()
+        reader.symlink_to(self.temp / "missing")
+        with self.assertRaisesRegex(ValueError, "reader credential"):
+            release.create_credentials(self.root, "demo")
+        self.assertTrue(reader.is_symlink())
 
     def test_existing_env_gains_a_key_once(self):
         release.create_credentials(self.root, "demo")
@@ -131,9 +188,12 @@ class PersistenceTest(unittest.TestCase):
         release.create_credentials(self.root, "demo")
         key = self.root / "credentials/db_gateway"
         key.unlink()
+        reader = self.root / "credentials/db_grafana"
+        reader.unlink()
         with self.assertRaisesRegex(ValueError, "Restore"):
             release.create_credentials(self.root, "demo")
         self.assertFalse(key.exists())
+        self.assertFalse(reader.exists())
 
     def test_existing_volume_without_credentials_requires_restore(self):
         self.docker.return_value = "mma-expert-demo_db_data"

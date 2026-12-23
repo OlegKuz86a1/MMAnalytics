@@ -11,3 +11,10 @@
       ansible.builtin.command:
         argv: "{{ [ansible_playbook_python, directory + '/smoke.py', '--port', port | string, '--model', model, '--origin', origin, '--live', live | ternary('true','false')] + (infer | ternary(['--infer'], [])) }}"
       changed_when: false
+    - name: Configure read access after the application has migrated its schema
+      ansible.builtin.command:
+        argv: [docker, compose, --project-name, "mma-expert-{{ target }}", -f, "{{ directory }}/compose.json", exec, -T, --user, postgres, db, psql, -X, -q, -v, ON_ERROR_STOP=1, -U, postgres, -d, mma_audit]
+        stdin: "{{ lookup('ansible.builtin.file', directory + '/prepare.sql') }}"
+      changed_when: true
+      no_log: true
+      when: prepare_reader | default(false)
