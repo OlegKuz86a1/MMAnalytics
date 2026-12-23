@@ -1,0 +1,42 @@
+import argparse
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
+
+from .analysis import load_documents
+from .research import GLINER_SHA, NLI_SHA, LocalResearch
+
+
+def verify(gliner, nli):
+    if not (gliner or nli):
+        raise ValueError("Укажите хотя бы один каталог весов.")
+    documents = load_documents()
+    start = monotonic()
+    with TemporaryDirectory() as dirname:
+        folder = Path(dirname)
+        for key, path in (("gliner", gliner), ("nli", nli)):
+            if path:
+                (folder / key).symlink_to(path.resolve(strict=True), target_is_directory=True)
+        research = LocalResearch(bool(gliner), bool(nli), folder)
+        loaded = monotonic()
+        entities, labels = research.prepare(documents)
+    return {
+        "documents": len(documents),
+        "gliner_sha256": GLINER_SHA if gliner else None,
+        "nli_sha256": NLI_SHA if nli else None,
+        "documents_with_entities": len(entities),
+        "numeric_candidates": len(labels),
+        "routed_to_llm": sum(x is None for x in labels.values()),
+        "llm_calls": 0,
+        "load_seconds": round(loaded - start, 3),
+        "cpu_inference_seconds": round(monotonic() - loaded, 3),
+    }
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--gliner", type=Path)
+    parser.add_argument("--nli", type=Path)
+    args = parser.parse_args()
+    print(json.dumps(verify(args.gliner, args.nli), indent=2))

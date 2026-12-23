@@ -1,0 +1,13 @@
+*.retry
+*.json
+*.conf
+*.sock
+*.tfstate*
+*.tfplan
+*.tfvars*
+.terraform/
+.venv/
+*.secret
+*.local
+*.env
+.env*

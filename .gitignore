@@ -93,3 +93,12 @@ coverage/
 Thumbs.db
 *~
 
+/expert/gateway/target/
+/expert/gateway/src/main/resources/static/
+/front/dist-expert/
+*.safetensors
+*.gguf
+*.tfstate*
+*.tfvars*
+*.tfplan
+**/.terraform/

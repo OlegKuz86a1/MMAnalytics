@@ -1,0 +1,33 @@
+- name: Build isolated MMA demonstration
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Validate release inputs
+      ansible.builtin.assert:
+        that:
+          - tag is match('^[a-f0-9]{12}-[0-9]{1,20}$')
+          - target in ['demo','production']
+          - live is boolean
+          - nlp is boolean
+          - not nlp or live
+    - name: Validate service definitions
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ directory }}/compose.json", config, --quiet]
+      changed_when: false
+    - name: Build and verify Java and web application
+      ansible.builtin.command:
+        argv: [docker, build, --pull, --file, expert/gateway/Dockerfile, --tag, "mma-expert-gateway:{{ tag }}", "."]
+        chdir: "{{ source }}"
+      changed_when: true
+    - name: Build isolated worker
+      ansible.builtin.command:
+        argv: [docker, build, --pull, --file, expert/worker/Dockerfile, --build-arg, "WITH_NLP={{ nlp | ternary('true','false') }}", --tag, "mma-expert-worker:{{ tag }}", "."]
+        chdir: "{{ source }}"
+      when: live
+      changed_when: true
+    - name: Prepare local LLM bridge
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ directory }}/compose.json", pull, model, loopback]
+      when: live
+      changed_when: true
