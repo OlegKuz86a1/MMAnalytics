@@ -189,6 +189,21 @@ async def screen(client, accepted):
     return final
 
 
+async def prepare_fallback(folder, report, docs, client, verification):
+    """Keep the original summary for standalone reports and analyst edits.
+
+    On the automatic path the verified cards replace every summary field in
+    the published memo. Keep investment_sections and its conflict audit live.
+    """
+    from . import agent_review, investment_case
+
+    if report.get("final_audit") and investment_case.valid(
+        agent_review.scope(report, verification)
+    ):
+        return
+    await prepare(folder, report, docs, client)
+
+
 async def prepare(folder, report, docs, client):
     """Only the existing loopback Qwen client may receive the original excerpts."""
     if not isinstance(client, LocalTextClient) or report.get("comparison"):

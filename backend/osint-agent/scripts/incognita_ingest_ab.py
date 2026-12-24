@@ -2,9 +2,9 @@
 """Ingest Business Incognita publications (Astra 5 rules) + A/B quality compare.
 
 Expected input dir (first found wins):
-  /home/oem/PetProject/mma/data/incognita/
-  /home/oem/Загрузки/incognita/
-  /home/oem/Downloads/incognita/
+  data/incognita/
+  ~/Загрузки/incognita/
+  ~/Downloads/incognita/
   $INCOGNITA_DIR
 
 Accepted files: *.json / *.jsonl / *.csv / *.html / *.txt / *.md / *.pdf

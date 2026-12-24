@@ -13,7 +13,7 @@ services:
       # override via .env — do not commit real secrets
       POSTGRES_PASSWORD: ${KNOWLEDGE_PG_PASSWORD:-knowledge_local_dev}
     ports:
-      # localhost-only in dev; on server 1 bind 10.77.0.1 after pg_hba is locked
+      # localhost-only in dev; on server 1 bind the private address after pg_hba is locked
       - "127.0.0.1:5433:5432"
     volumes:
       - knowledge_pg:/var/lib/postgresql/data

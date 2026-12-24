@@ -63,6 +63,8 @@ case "$mode" in
 esac
 if [ "${2:-}" = --models ]; then
     [ -s "$state/models_ed25519" ] || die 'Сначала выполните ./MMA-Dev.command key и согласуйте доступ к моделям.'
+    [ -s "$state/known_hosts" ] || die 'Сохраните проверенный ключ сервера в .mma-dev/known_hosts. См. MACOS.md.'
+    source "$ROOT/scripts/home/model-target.sh"
     with_models=1
 elif [ "$#" -gt 1 ]; then
     die 'Допустим только дополнительный параметр --models.'

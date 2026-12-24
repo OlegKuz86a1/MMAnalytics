@@ -19,7 +19,7 @@ REMOTE = (
     "cd ~/apps/mma-harness && exec systemd-run --user --pipe --wait --collect -q "
     '-p "WorkingDirectory=$PWD/astra-test" -p "EnvironmentFile=$PWD/runtime.env" '
     '-p "EnvironmentFile=$PWD/mma2/workspace.env" -p UMask=0077 '
-    '"$PWD/.venv/bin/python" -u -m scripts.astra_datapuls --worker'
+    '"$PWD/.venv/bin/python" -u -m scripts.astra_remote --worker'
 )
 
 
@@ -81,7 +81,7 @@ async def worker():
 async def exchange(reader, writer, request, invoke=codex_call):
     ready = json.loads(await asyncio.wait_for(reader.readline(), timeout=25))
     if ready != dict(event="ready", configured=True, model=MODEL):
-        raise ValueError("Нет готового тестового профиля на datapuls.")
+        raise ValueError("Нет готового тестового профиля на сервере моделей.")
     writer.write(frame(request))
     await writer.drain()
     if request["action"] == "check":
@@ -143,7 +143,8 @@ async def main():
         "StrictHostKeyChecking=yes",
         "-o",
         "ConnectTimeout=7",
-        "datapuls@192.168.1.250",
+        "--",
+        os.getenv("MMA_MODEL_SSH", "mma-models"),
         REMOTE,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,

@@ -54,6 +54,10 @@ class Journal:
                     started REAL, ended REAL, checksum TEXT, payload TEXT, reason TEXT,
                     PRIMARY KEY(run,name,attempt)
                 );
+                CREATE TABLE IF NOT EXISTS durations (
+                    run TEXT, token TEXT, phase TEXT, started REAL, ended REAL,
+                    outcome TEXT, PRIMARY KEY(run,token,phase,started)
+                );
             """)
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT run,started,edition FROM active").fetchone()
@@ -176,6 +180,27 @@ class Journal:
             )
             # Keep audit metadata, not obsolete private working copies.
             db.execute("UPDATE steps SET payload=NULL WHERE run<>?", (self.key,))
+
+
+@contextmanager
+def measure(phase):
+    """Time side effects without recording their results as replayable work."""
+    job = _active.get()
+    if job is None:
+        yield
+        return
+    started = time.time()
+    outcome = "interrupted"
+    try:
+        yield
+        outcome = "done"
+    finally:
+        ended = time.time()
+        with job.owned() as db:
+            db.execute(
+                "INSERT INTO durations VALUES (?,?,?,?,?,?)",
+                (job.key, job.token, phase, started, ended, outcome),
+            )
 
 
 async def checkpoint(name, inputs, fn, **kwargs):

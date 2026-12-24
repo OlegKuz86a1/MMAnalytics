@@ -9,8 +9,8 @@ services:
   caddy:
     image: caddy:2-alpine
     ports:
-      - "${RADAR_LAN_IP:-192.168.1.12}:80:80"
-      - "${RADAR_WIRED_IP:-10.77.0.1}:80:80"
+      - "${RADAR_LAN_IP:?Set RADAR_LAN_IP}:80:80"
+      - "${RADAR_WIRED_IP:?Set RADAR_WIRED_IP}:80:80"
     volumes:
       - ./hackathon/Caddyfile.lan:/etc/caddy/Caddyfile:ro
     depends_on:

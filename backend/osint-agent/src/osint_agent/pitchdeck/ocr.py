@@ -18,6 +18,8 @@ def recognize(png: bytes, *, layout=6, english=False) -> str:
         "LD_LIBRARY_PATH": str(Path(root) / "usr/lib/x86_64-linux-gnu"),
         "TESSDATA_PREFIX": str(Path(root) / "usr/share/tesseract-ocr/5/tessdata"),
     }
+    if not Path(env["TESSDATA_PREFIX"]).is_dir():
+        env["TESSDATA_PREFIX"] = str(Path(root) / "usr/share/tesseract-ocr/4.00/tessdata")
     try:
         from osint_agent import event_log
     except ImportError:

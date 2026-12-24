@@ -76,7 +76,7 @@ class CapturingProvider:
 def local_provider_stub(response: str = "OK: локальная модель") -> CapturingProvider:
     return CapturingProvider(
         provider_id="local-main",
-        endpoint="http://10.77.0.1:8092/v1/generate",
+        endpoint="http://127.0.0.1:8092/v1/generate",
         response=response,
     )
 

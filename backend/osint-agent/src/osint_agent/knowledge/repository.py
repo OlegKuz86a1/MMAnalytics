@@ -1,6 +1,6 @@
 """SQLite→Postgres-ready repository for knowledge entities (Stage A/B).
 
-Until PostgreSQL is available on 10.77.0.1, use file SQLite with same shape.
+Until PostgreSQL is available, use file SQLite with same shape.
 Postgres DSN via KNOWLEDGE_DATABASE_URL.
 """
 

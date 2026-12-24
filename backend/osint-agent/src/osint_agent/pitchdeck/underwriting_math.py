@@ -160,7 +160,8 @@ def chart(doc, path, check):
                     quote=flatten(p["text"])[:650],
                 )
                 if p in targets:
-                    if check.get("product_owner"):
+                    if (check.get("product_owner") or check.get("maker")
+                            or check.get("official_role") == "service"):
                         continue
                     if item := forecast(page.extract_words(), check, src):
                         result.append(item)

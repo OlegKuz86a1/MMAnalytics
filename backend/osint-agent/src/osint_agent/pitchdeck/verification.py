@@ -246,6 +246,14 @@ async def finances(client, key, p, ogrn):
     return CheckoConnector._normalize_finances(p.inn, j)
 
 
+async def verified_accounts(client, key, p, ogrn, report):
+    hint = report.get("_identity_hint") or {}
+    accounts = hint.get("accounts") or {}
+    if accounts.get("inn") == p.inn and accounts.get("ogrn") == ogrn:
+        return accounts
+    return await finances(client, key, p, ogrn)
+
+
 async def cross_ids(client, key, report, ogrn, company_url):
     out = []
     for e in report["entities"]:
@@ -493,7 +501,7 @@ async def verify(report, p, keys, review=None, *, binding=None, product=None, mo
         if not direct and not identity["domain"] and not review:
             raise ValueError("Связь сайта и ИНН не подтверждена. Нужен источник с реквизитами.")
         fin, others, search = await asyncio.gather(
-            finances(client, key, p, ogrn),
+            verified_accounts(client, key, p, ogrn, report),
             cross_ids(client, key, report, ogrn, identity["registry"]),
             collect_public(p, identity, keys, model) if p.ru else asyncio.sleep(0, result=None),
             return_exceptions=True,
@@ -510,7 +518,10 @@ async def verify(report, p, keys, review=None, *, binding=None, product=None, mo
             for y in fin["years"]
             if y["revenue"] is not None
         ]
-        if not identity.get("product_owner") and not identity.get("maker"):
+        if not (
+            identity.get("product_owner") or identity.get("maker")
+            or identity.get("official_role") == "service"
+        ):
             others += financial_rows(report, fin, identity["registry"])
     groups = {"market": [], "competitor": []}
     attempts = []
@@ -578,6 +589,10 @@ async def verify(report, p, keys, review=None, *, binding=None, product=None, mo
         **groups,
     )
 
+    if identity.get("profile_only"):
+        result["profile_only"] = True
+    if identity.get("official_role"):
+        result["official_role"] = identity["official_role"]
     if identity.get("product_owner"):
         result["product_owner"] = identity["product_owner"]
     if identity.get("maker"):

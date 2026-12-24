@@ -1,0 +1,18 @@
+[Unit]
+Description=MMA authenticated server connection
+After=network-online.target mma-portal.service
+Wants=network-online.target mma-portal.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/apps/mma-portal/link
+ExecStartPre=/usr/sbin/nginx -t -p %h/apps/mma-portal/link/ -c nginx.conf
+ExecStart=/usr/sbin/nginx -p %h/apps/mma-portal/link/ -c nginx.conf -g "daemon off;"
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

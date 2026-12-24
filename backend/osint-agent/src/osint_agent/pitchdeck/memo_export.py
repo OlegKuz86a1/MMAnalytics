@@ -42,8 +42,14 @@ def write(doc, report):
 
     heading("Сведения о компании")
     check = report.get("company_check") or {}
-    if review := report.get("identity_review"):
-        doc.add_paragraph("Сверка с Чеко · " + ".".join(reversed(review["checked"].split("-"))))
+    if foreign := (report.get("identity_review") or {}).get("foreign"):
+        entry(dict(foreign, title=foreign["company"]))
+    elif review := report.get("identity_review"):
+        for note in review.get("notes", []):
+            entry(dict(note, title=note["company"]))
+        if review.get("bound") or review.get("candidates"):
+            stamp = ".".join(reversed(review["checked"].split("-")))
+            doc.add_paragraph("Сверка с Чеко · " + stamp)
         if review.get("active") is False:
             status = review.get("status") or "Проверьте статус юрлица в Чеко."
             stamp = ".".join(reversed((review.get("status_date") or "").split("-")))
@@ -51,7 +57,7 @@ def write(doc, report):
                        sources=review.get("sources") or []))
         if review.get("incomplete"):
             doc.add_paragraph("Список совпадений неполный.")
-        if review.get("candidates"):
+        if review.get("candidates") and not report.get("group_finance"):
             doc.add_paragraph("Финансовые показатели найденных компаний в расчёт не вошли.")
         for candidate in review.get("candidates", []):
             evidence = list(candidate["reasons"])
@@ -95,6 +101,32 @@ def write(doc, report):
         entry(role)
     if c := role.get("candidate"):
         entry(dict(c, title=f"Кандидат для проверки · {c['company']} · ИНН {c['inn']}"))
+    if group := report.get("group_finance"):
+        heading("Финансы и структура группы", 2)
+        doc.add_paragraph("Сверка с Чеко · " + ".".join(reversed(group["checked"].split("-"))))
+        for insight in group["insights"]:
+            entry(insight)
+        for confirmed, label in ((True, "Связи по учредителям"), (False, "Другие совпадения")):
+            firms = [c for c in group["companies"] if c["connected"] == confirmed]
+            if not firms:
+                continue
+            heading(label, 3)
+            for firm in firms:
+                entry(dict(
+                    text=f'{firm["company"]} · ИНН {firm["inn"]}\n{firm["basis"]}',
+                    sources=firm["sources"],
+                ))
+                if firm["note"]:
+                    doc.add_paragraph(firm["note"])
+                grid(
+                    ["Год", "Выручка", "Изменение выручки", "Чистая прибыль"],
+                    [([a["year"], a["revenue"], a["change"], a["profit"]], a["sources"])
+                     for a in firm["years"]],
+                )
+        if group["changes"]:
+            heading("Изменения состава учредителей", 3)
+            for event in group["changes"]:
+                entry(event)
     if memo["accounts"]:
         heading("Финансовые показатели · " + memo["companies"][0]["company"], 2)
         grid(

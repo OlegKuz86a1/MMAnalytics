@@ -28,11 +28,51 @@ CASE = re.compile(
 )
 
 
-async def ask(client, step, rule, payload, schema, limit):
-    async def work():
-        return await u.safe(u.query, client, RULES[rule] + "\n" + u.pack(payload), schema, limit)
+def sourced_draft(rule, payload, draft):
+    """Only reuse complete writing with in-range citations. Never cache a veto as a draft."""
+    if not isinstance(draft, dict) or not isinstance(payload, dict):
+        return False
+    sources = payload.get("evidence" if rule != "interpret" else "observations", {})
 
-    return await checkpoint("depth." + step, [RULES[rule], payload, schema], work, usable=bool)
+    def cited(item, *fields):
+        if not isinstance(item, dict):
+            return False
+        refs = item.get("refs")
+        return bool(
+            isinstance(refs, list)
+            and 0 < len(refs) <= {"study": 3, "note": 1, "interpret": 2}[rule]
+            and all(type(n) is int and n in sources for n in refs)
+            and all(isinstance(item.get(k), str) and item[k].strip() for k in fields)
+        )
+
+    if rule == "note":
+        return cited(draft, "fact", "implication")
+    if rule == "interpret":
+        return cited(draft, "text")
+    answers = draft.get("answers")
+    return bool(
+        rule == "study" and cited(draft, "finding", "consequence")
+        and isinstance(answers, list) and 0 < len(answers) <= 4
+        and all(cited(a, "text") and type(a.get("number")) is int
+                and a["number"] in payload.get("criteria", {}) for a in answers)
+    )
+
+
+async def ask(client, step, rule, payload, schema, limit):
+    prompt = RULES[rule] + "\n" + u.pack(payload)
+
+    async def work():
+        return await u.safe(u.query, client, prompt, schema, limit)
+
+    # Evidence is rebuilt for each run. All judges, consistency and final audit run again.
+    reuse = rule in ("study", "note", "interpret") and getattr(client, "model", "") == "qwen4"
+    return await checkpoint(
+        "depth." + step,
+        [rule, prompt, schema, limit],
+        work,
+        reusable=reuse,
+        usable=(lambda result: sourced_draft(rule, payload, result)) if reuse else bool,
+    )
 
 
 def pieces(page):

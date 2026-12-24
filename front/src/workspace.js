@@ -16,6 +16,7 @@ import {projects,projectRoute} from './render/catalogue.js';
 import {openDeals} from './render/deals.js';
 import './fund.css';
 import './deals.css';
+import {openPortal,logout,ends} from './access.js';
 
 const $=s=>document.querySelector(s), root=document.documentElement;
 
@@ -34,7 +35,12 @@ const read=k=>localStorage.getItem('mma.workspace.'+k);
 const save=(k,v)=>localStorage.setItem('mma.workspace.'+k,v);
 root.dataset.mode=read('mode')==='dark'?'dark':'light';
 root.classList.toggle('fold',read('fold')==='yes');
-let route,model,focusSearch=false;
+let route,model,focusSearch=false,access;
+const demo=()=>access?.mode==='demo';
+function demoNotice(){
+  if(!demo())return '';
+  return `<p class="portal-limit">Демо до ${esc(ends(access))}. Затем материалы удалятся. Доступно проверок (${access.remaining} из 2).</p>`;
+}
 function chrome(){
  const dark=root.dataset.mode==='dark';
  const group=route==='project'||route==='new'?'projects':route;
@@ -45,12 +51,14 @@ function chrome(){
  <a href="#new" class="btn primary new" id="start" title="Новый проект">${i('plus',19)}<span>Новый проект</span></a>
  <nav aria-label="Основное меню">${nav.map(t=>navLink(t)).join('')}</nav>
  <div class="sidefoot"><button id="theme" class="navitem" role="switch" aria-label="Тёмная тема" aria-checked="${dark}">${i('moon',21)}<span>Тёмная тема</span><span class="toggle"></span></button>
- <div class="rule"></div><div class="user"><span class="avatar">М</span><span class="grow">Аналитик<span class="sub">Домашний сервер</span></span></div></div>`;
+ ${access?`<button id="leave" class="navitem" aria-label="Выйти" title="Выйти">${i('arrow-square-out',21)}<span>Выйти</span></button>`:''}
+ <div class="rule"></div><div class="user"><span class="avatar">М</span><span class="grow">${demo()?'Демоверсия':esc(access?.name||'Аналитик')}<span class="sub">${demo()?'До '+esc(ends(access)):access?'Кабинет фонда':'Домашний сервер'}</span></span></div></div>`;
  $('#bar').innerHTML=`<div class="cluster"><button type="button" data-menu id="drawer" class="soft" aria-label="Открыть меню">${i('list',22)}Меню</button>
  <span class="cluster workspace-fund">${i('buildings')}Фонд</span><span class="breadcrumb">${i('caret-right',13)}</span><span class="topname">${section}</span></div>
  <div class="cluster"><button type="button" id="search-projects" class="soft" aria-label="Найти проект">${i('magnifying-glass')}<span class="searchtext">Найти проект</span> <kbd>Ctrl K</kbd></button>
  <span class="vline"></span><span class="cluster small" id="model-indicator">${i('cpu',17)}<span>${modelText()}</span></span></div>`;
  $('#theme').onclick=()=>{root.dataset.mode=dark?'light':'dark';save('mode',root.dataset.mode);chrome()};
+ if(access)$('#leave').onclick=logout;
  $('#search-projects').onclick=search;
  document.querySelectorAll('[data-menu]').forEach(b=>b.onclick=()=>{
   if(mobile()){const open=root.classList.toggle('drawer');$('#shade').hidden=!open;$('#work').inert=open;}
@@ -69,7 +77,7 @@ const selection=draft();
 let uploading=false;
 function createProject(el){
   el.innerHTML=`<a href="#projects" class="textlink">← Проекты</a>
-    <h1>Новый проект</h1>
+    <h1>Новый проект</h1>${demoNotice()}
     <p>Добавьте материалы одного стартапа. По основному документу MMA определит компанию и продукт.</p>
     <form class="project-upload">
       <input id="upload" type="file" accept=".pdf,.pptx,.docx,.xlsx" multiple hidden>
@@ -85,7 +93,11 @@ function createProject(el){
       <button class="btn primary" type="submit">Анализировать ${i('caret-right',16)}</button></div>
     </form>`;
   const form=el.querySelector('form'),submit=form.querySelector('[type=submit]'),status=form.querySelector('[role=status]');
-  wirePicker(form,selection,{disabled:uploading,onChange:q=>{submit.disabled=uploading||!q.files.length}});
+  wirePicker(form,selection,{disabled:uploading,onChange:q=>{submit.disabled=uploading||!q.files.length||(demo()&&!access.remaining)}});
+  if(demo()&&!access.remaining){
+    submit.disabled=true;
+    status.textContent='Вы уже запустили два проекта. Готовые отчёты остаются доступны до конца демо.';
+  }
   form.onsubmit=async e=>{
     e.preventDefault();
     if(uploading||!selection.files.length)return;
@@ -144,7 +156,7 @@ async function settings(el){
       ${row('Оформление','<select aria-label="Тема"><option value="light">Светлая тема</option><option value="dark">Тёмная тема</option></select>')}
       ${row('Локальная модель','<span id="settings-model">'+modelText()+'</span>')}
       ${row('Методология','Версия '+esc(info.methodology.slice(0,8)))}
-      ${row('Доступ','Аналитик · домашний сервер')}
+      ${row('Доступ',demo()?'Демо до '+esc(ends(access)):access?'Кабинет фонда':'Аналитик · домашний сервер')}
     </div><div class="settings-section"><h2>Источники проекта</h2>
       ${row('Чеко · сверка стартапа',info.auto?'Автоматически':'Отключена')}
       ${['EXA','TAVILY'].map(k=>row(k==='EXA'?'Exa':'Tavily',info.providers[k]?'Ключ задан':'Ключ не задан')).join('')}
@@ -173,6 +185,7 @@ async function render(){
   try{
     if(route==='projects'){
       const ready=projects(page,key,i);
+      if(demo())page.querySelector('.project-heading').insertAdjacentHTML('afterend',demoNotice());
       if(focusSearch){page.querySelector('input')?.focus();focusSearch=false;}
       await ready;
     }else if(route==='new')createProject(page);
@@ -193,5 +206,12 @@ document.addEventListener('click',e=>{
   if(a){e.preventDefault();document.getElementById(a.hash.slice(1))?.scrollIntoView()}
 });
 window.addEventListener('resize',()=>{if(!mobile())closeMenu()});
-window.addEventListener('hashchange',render);
-render();
+async function start(){
+  if(root.dataset.portal){
+    access=await openPortal(brand,i);
+    if(!access)return;
+  }
+  window.addEventListener('hashchange',render);
+  render();
+}
+start();

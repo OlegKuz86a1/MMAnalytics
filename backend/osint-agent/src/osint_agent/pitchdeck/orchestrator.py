@@ -32,9 +32,11 @@ async def core(rec, folder, docs, client, progress):
         )
         inputs.append(rec["_sector"])
     progress("Проверяем факты и ищем отраслевые материалы")
-    report = await cp.checkpoint(
-        "documents", inputs, lambda: project.build(folder, rec, docs, client, progress)
-    )
+    async def build():
+        async with discovery.early_public_material(rec):
+            return await project.build(folder, rec, docs, client, progress)
+
+    report = await cp.checkpoint("documents", inputs, build)
     if rec.get("_sector"):
         report["sector"] = rec["_sector"]
     return report
@@ -132,7 +134,8 @@ async def investigate(client, rec, docs, report, paths, progress, *, reuse_lens=
 
     check = rec.get("verification")
     if docs and paths and paths[0]:
-        await visual_stage(paths[0].parent, report, docs, rec, client, progress)
+        with cp.measure("visual"):
+            await visual_stage(paths[0].parent, report, docs, rec, client, progress)
     if os.getenv("MMA_DECK_AUTO") == "1" and docs and paths and not rec.get("_evidence_only"):
         from . import field_review
 
@@ -270,7 +273,15 @@ async def identify(folder, report, keys, client, review, automatic):
             logo = " ".join(x["value"] for x in marks)
             report = dict(report, _cover_ocr=(report.get("_cover_ocr", "") + "\n" + logo).strip())
     report = dict(report, _images=pictures or {})
-    inputs = [digest(report), report.get("_cover_ocr", ""), review, pictures]
+    from . import identity_roles
+
+    inputs = [
+        digest(report),
+        report.get("_cover_ocr", ""),
+        review,
+        pictures,
+        identity_roles.revision(),
+    ]
     job = cp.Journal(folder, edition, cp.digest(inputs), "qwen4")
     pulse = asyncio.create_task(job.pulse())
     try:

@@ -34,10 +34,18 @@ def finish(folder):
 def status(record, folder, busy="", verifying=False, summary=None):
     def stage(name, message):
         result = {"stage": name, "message": message}
+        if name in ("reading", "checking"):
+            from .identity_probe import preview
+
+            if candidate := preview(folder):
+                result["candidate"] = candidate
         if name in ("checking", "report"):
             from .checkpoints import status as journal
             step = journal(folder)
-            if step and step["state"] == "working" and step["version"] > (summary or {}).get("version", 0):
+            if (
+                step and step["state"] == "working"
+                and step["version"] > (summary or {}).get("version", 0)
+            ):
                 result["progress"] = step
                 if not busy:
                     result["message"] = step["label"]
@@ -63,6 +71,8 @@ def status(record, folder, busy="", verifying=False, summary=None):
         return stage("review", warning)
     if check in ("review", "failed", "partial"):
         return stage("review", record.get("verification_message") or "Есть замечания к источникам")
+    if summary and summary.get("sample"):
+        return stage("done", "Учебный пример. Компания и исходные данные вымышлены.")
     if summary and not check:
         return stage("review", "Отчёт по документам. Внешняя сверка не проводилась.")
     if summary:

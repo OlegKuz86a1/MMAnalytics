@@ -173,6 +173,7 @@ def test_saved_version_cannot_be_replaced():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("local_review_profile")
 async def test_memo_api_reopens_without_network_and_does_not_cross_funds(monkeypatch):
     import httpx
     from fastapi import FastAPI

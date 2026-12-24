@@ -5,6 +5,8 @@ import json
 import logging
 import os
 import re
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from datetime import date
 from urllib.parse import urlsplit
 
@@ -812,6 +814,50 @@ def review_sources(docs):
     return evidence
 
 
+_prepared = ContextVar("market_reading", default=None)
+
+
+async def public_material(p, keys):
+    """Network and industry archive only. Never queue another text-model request."""
+    topic = Topic(ru=p["ru"], en=p["en"])
+    prior = await limited(asyncio.to_thread, industry_data, topic, seconds=10)
+    pages = await limited(lookup, topic, keys, seconds=42, default=[])
+    docs = await limited(read_public, topic, p, pages, prior or [], seconds=40, default=prior or [])
+    return prior, pages, docs
+
+
+@asynccontextmanager
+async def early_public_material(rec):
+    """Start only after sector validation, in the current report's private context."""
+    p = (rec.get("_sector") or {}).get("profile") or {}
+    keys = v.credentials()
+    if not (
+        os.getenv("MMA_DECK_AUTO") == "1"
+        and os.getenv("MMA_EARLY_MARKET", "1") == "1"
+        and p.get("ru") and p.get("en")
+        and (keys.get("EXA_API_KEY") or keys.get("TAVILY_API_KEY"))
+    ):
+        yield
+        return
+    task = asyncio.create_task(limited(public_material, dict(p), keys, seconds=100))
+    token = _prepared.set((rec, dict(p), keys, task))
+    try:
+        yield
+    finally:
+        _prepared.reset(token)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def materials(rec, p, keys):
+    pending = _prepared.get()
+    if pending and pending[0] is rec and pending[1] == p and pending[2] == keys:
+        result = await pending[3]
+        if result is not None:
+            return result
+    return await public_material(p, keys)
+
+
 async def run(rec, model, base, progress, keys):
     profile = (rec.get("verification") or {}).get("profile") or {}
     progress("Проверяю категорию продукта для отраслевого поиска")
@@ -826,9 +872,7 @@ async def run(rec, model, base, progress, keys):
         }
     topic = Topic(ru=p["ru"], en=p["en"])
     progress("Проверяю отраслевую базу и ищу открытые источники")
-    prior = await limited(asyncio.to_thread, industry_data, topic, seconds=10)
-    pages = await limited(lookup, topic, keys, seconds=42, default=[])
-    docs = await limited(read_public, topic, p, pages, prior or [], seconds=40, default=prior or [])
+    prior, pages, docs = await materials(rec, p, keys)
     progress("Проверяю цифры, периоды и единицы измерения")
     metrics, selected = await limited(markets, topic, docs, model, default=([], []))
     progress("Проверяю предложения конкурентов и ссылки на источники")

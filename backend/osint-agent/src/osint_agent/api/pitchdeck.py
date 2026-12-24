@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse
 from osint_agent import event_log
 from osint_agent.config import settings
 from osint_agent.pitchdeck import automatic as auto
-from osint_agent.pitchdeck import identity_review, workflow
+from osint_agent.pitchdeck import discovery, identity_probe, identity_review, workflow
 from osint_agent.pitchdeck import verification as v
 from osint_agent.pitchdeck.documents import load, read_office
 from osint_agent.pitchdeck.documents import read_original as read_deck
@@ -67,6 +67,7 @@ async def run_analysis(
             event_log.cancelled()
             await client.aclose()
             return
+        early = None
         try:
             if raws is None:
                 reader = read_office if path.suffix in (".xlsx", ".docx") else read_deck
@@ -75,6 +76,11 @@ async def run_analysis(
                 if raw.image_png:
                     repository.slide_path(analysis_id, raw.number).write_bytes(raw.image_png)
             repository.set_progress(analysis_id, 0, len(raws))
+            if isinstance(client, LocalTextClient) and auto_enabled():
+                early = asyncio.create_task(discovery.limited(
+                    identity_probe.prime, repository.folder(analysis_id), raws, client,
+                    v.credentials()["CHECKO_API_KEY"], seconds=38,
+                ))
 
             async def progress(done: int, total: int) -> None:
                 repository.set_progress(analysis_id, done, total)
@@ -88,6 +94,9 @@ async def run_analysis(
                 input_mode="text" if isinstance(client, LocalTextClient) else "text+image",
             )
             enabled = auto_enabled() and result.report_version >= 2
+            if early:
+                await early
+            # Verify the inputs after the last asynchronous lookup, just before publication.
             if repository.jobs and not await asyncio.to_thread(
                 repository.jobs.unchanged, analysis_id
             ):
@@ -112,6 +121,9 @@ async def run_analysis(
             event_log.failed(exc)
             repository.set_failed(analysis_id, "internal_error", "Внутренняя ошибка обработки")
         finally:
+            if early and not early.done():
+                early.cancel()
+                await asyncio.gather(early, return_exceptions=True)
             await client.aclose()
 
 
@@ -298,11 +310,23 @@ async def run_check(repo, aid):
             client = build_client()
             from ..pitchdeck.ocr import recognize
 
+            if not old and isinstance(client, LocalTextClient):
+                if load(folder / "report-pending.json", {}).get("after_check"):
+                    await discovery.limited(
+                        identity_probe.precheck, folder, report, client,
+                        v.credentials()["CHECKO_API_KEY"], seconds=38,
+                    )
+                if hint := identity_probe.cached(folder):
+                    report = dict(report, _identity_hint=hint)
             cover = repo.slide_path(aid, 1)
             if cover.is_file() and not (report.get("slides") or [{}])[0].get("ocr_used"):
-                report = dict(report, _cover_ocr=await asyncio.to_thread(recognize, cover.read_bytes()))
+                report = dict(
+                    report, _cover_ocr=await asyncio.to_thread(recognize, cover.read_bytes())
+                )
             from ..pitchdeck import orchestrator
-            result = await orchestrator.identify(folder, report, v.credentials(), client, review, auto.automatic)
+            result = await orchestrator.identify(
+                folder, report, v.credentials(), client, review, auto.automatic
+            )
             current = repo.get(aid)
             if not current or current["updated_at"] != rec["updated_at"]:
                 event_log.cancelled()
@@ -347,6 +371,7 @@ async def run_check(repo, aid):
         if client:
             await client.aclose()
         _verifying.discard(aid)
+        (repo.folder(aid) / identity_probe.FILE).unlink(missing_ok=True)
         from .documents import continue_report
 
         if (repo.get(aid) or {}).get("verification_state") not in ("pending", "checking"):

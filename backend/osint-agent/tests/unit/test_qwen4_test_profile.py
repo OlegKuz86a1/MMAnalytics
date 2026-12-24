@@ -139,6 +139,7 @@ def test_rebuild_from_source_and_cutoff():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("local_review_profile")
 async def test_one_slot_api_and_reload(tmp_path, monkeypatch):
     import asyncio
 
@@ -199,6 +200,7 @@ async def test_one_slot_api_and_reload(tmp_path, monkeypatch):
         assert calls.count("POST") == 1
 
 
+@pytest.mark.usefixtures("local_review_profile")
 def test_reject_expired_and_different_report(tmp_path, monkeypatch):
     from osint_agent.research import review
 

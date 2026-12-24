@@ -300,12 +300,13 @@ def test_apply_dsn_guard():
     spec.loader.exec_module(mod)
 
     # Признак рабочего сервера.
-    r1 = mod.guard_apply_dsn("postgresql://u:p@10.77.0.1/knowledge", confirmed=False)
+    r1 = mod.guard_apply_dsn("postgresql://u:p@db.example.invalid/knowledge", confirmed=False)
     assert r1 and r1.startswith("production_host_marker")
+    assert mod.guard_apply_dsn("postgresql://localhost/test?host=db.example.invalid", confirmed=False)
     # Имя рабочей базы.
     r2 = mod.guard_apply_dsn("postgresql://u:p@127.0.0.1:5433/osint", confirmed=False)
     assert r2 == "production_db_name:osint"
     # Явное подтверждение — пропускает.
-    assert mod.guard_apply_dsn("postgresql://u:p@10.77.0.1/knowledge", confirmed=True) is None
+    assert mod.guard_apply_dsn("postgresql://u:p@db.example.invalid/knowledge", confirmed=True) is None
     # Обычная тестовая строка — проходит.
     assert mod.guard_apply_dsn("postgresql://mma_test:pw@127.0.0.1:54321/mma_test", confirmed=False) is None

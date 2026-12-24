@@ -41,11 +41,11 @@ trap finish EXIT
 trap 'exit 0' INT TERM HUP
 if [ "$with_models" = 1 ]; then
     ssh -F /dev/null -nNT -i "$state/models_ed25519" -o IdentitiesOnly=yes \
-        -o "UserKnownHostsFile=\"$ROOT/scripts/macos/known_hosts\"" -o GlobalKnownHostsFile=/dev/null \
+        -o "UserKnownHostsFile=\"$state/known_hosts\"" -o GlobalKnownHostsFile=/dev/null \
         -o StrictHostKeyChecking=yes -o BatchMode=yes -o ForwardAgent=no \
         -o ConnectTimeout=8 -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 \
         -L 127.0.0.1:8090:127.0.0.1:8090 -L 127.0.0.1:18096:127.0.0.1:18096 \
-        datapuls@192.168.1.250 &
+        "$MMA_MODEL_SSH" &
     children+=("$!")
 fi
 if command -v redis-server >/dev/null; then

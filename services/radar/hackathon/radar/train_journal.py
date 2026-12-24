@@ -111,7 +111,7 @@ def main():
     if not args.train_local:
         report = {'status': 'ready_for_training_server', 'datasets': datasets,
                   'spent_this_run_rub': round(llm.spent_rub, 4),
-                  'note': 'Обучение выполнять отдельным сценарием на olegkuz861. Модель на веб-сервере не обучалась.'}
+                  'note': 'Обучение выполнять отдельным сценарием на выделенном сервере. Модель на веб-сервере не обучалась.'}
         _atomic_write(out / 'experiment-report.json', report)
         print(json.dumps(report, ensure_ascii=False), flush=True)
         return

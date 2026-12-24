@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# SSH tunnels from work machine to knowledge services on 10.77.0.* (via server1).
-# Workstation is on Wi-Fi and cannot reach wired 10.77.0.0/30 directly.
+# SSH tunnels to the database and embedding service via JUMP.
 #
 # Usage:
 #   bash deploy/knowledge/tunnels.sh start
@@ -16,8 +15,8 @@ PIDFILE="${PIDFILE:-/tmp/macromind-knowledge-tunnels.pid}"
 LOCAL_PG_PORT="${LOCAL_PG_PORT:-15432}"
 LOCAL_EMB_PORT="${LOCAL_EMB_PORT:-18091}"
 JUMP="${JUMP:-server1}"  # ~/.ssh/config
-REMOTE_PG="10.77.0.1:5432"
-REMOTE_EMB="10.77.0.2:8091"
+REMOTE_PG="${KNOWLEDGE_DB_HOST:-127.0.0.1}:5432"
+REMOTE_EMB="${KNOWLEDGE_EMBED_HOST:-127.0.0.1}:8091"
 
 start() {
   if [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then

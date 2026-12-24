@@ -51,7 +51,7 @@ class TestMockShodanConnector:
         """Test Shodan lookup for unknown IP."""
         query = ConnectorQuery(
             query_type="shodan",
-            params={"ip": "192.168.1.1"},
+            params={"ip": "192.0.2.1"},
         )
 
         result = await connector.fetch(query)
