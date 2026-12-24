@@ -307,7 +307,23 @@ main.project:has(.im-sheet){max-width:1230px}
 .im-company-report .im-comparison .im-refs{margin-top:var(--space-2xs)}
 .im-company-report .im-specs{margin-block:var(--space-sm)}
 .im-company-report .im-specs summary{font-weight:600;cursor:pointer}
+.im-company-report .im-group{margin-top:var(--space-lg);font-variant-numeric:tabular-nums}
+.im-group th[scope="row"]{width:37%;font-weight:400}
+.im-group :is(th,td)[data-label]{text-align:right;white-space:nowrap}
+.im-group thead th:not(:first-child){text-align:right}
+.im-group .im-group-past>td{padding-block:var(--space-xs)}
+.im-group .im-group-past summary{font-size:13px;font-weight:400;color:var(--ink-2)}
+.im-group .im-note{margin-block:var(--space-2xs)}
+@media screen and (max-width:65rem){
+ .im-company-report .im-lead .im-group :is(table,tbody,th,td,tr){display:block;width:auto;min-width:0}
+ .im-group thead{display:none}
+ .im-company-report .im-lead .im-group td[data-label]{display:flex;justify-content:space-between;gap:var(--space-xs);white-space:normal}
+ .im-group td[data-label]::before{content:attr(data-label);color:var(--ink-2);text-align:left}
+}
 @media print{
+ .im-group .im-market-more::details-content{content-visibility:visible}
+ .im-group td[data-label]{white-space:normal}
+ .im-group tr:not(.im-group-past){break-inside:avoid}
  .im-company-report .im-specs::details-content{content-visibility:visible}
  .im-company-report .im-comparison{overflow:visible}
  .im-company-report .im-comparison table{min-width:0}

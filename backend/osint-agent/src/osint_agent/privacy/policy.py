@@ -140,7 +140,7 @@ def default_policy() -> Policy:
             "local-main": ProviderRoute(
                 provider_id="local-main",
                 kind="local",
-                endpoint="http://10.77.0.1:8092",
+                endpoint="http://127.0.0.1:8092",
                 model="qwen-local",
                 allowed_purposes=frozenset(KNOWN_PURPOSES - {"image_analysis"}),
                 notes="внутренний контур; адрес проверяется отдельно",

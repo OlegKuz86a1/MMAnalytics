@@ -3,6 +3,15 @@
 # Does NOT touch radar containers. Pinned image. Idempotent.
 set -euo pipefail
 
+bind="${KNOWLEDGE_DB_HOST:-127.0.0.1}"
+python3 - "$bind" <<'PYTHON'
+import ipaddress, sys
+ip = ipaddress.IPv4Address(sys.argv[1])
+if not (ip.is_loopback or any(ip in ipaddress.ip_network(net)
+                             for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))):
+    raise SystemExit("Use a loopback or private IPv4 address")
+PYTHON
+
 PW="${SUDO_PW:?set SUDO_PW}"
 ASKPASS="$(mktemp)"
 trap 'rm -f "$ASKPASS"' EXIT
@@ -27,8 +36,8 @@ else
     --restart unless-stopped \
     -e POSTGRES_DB=knowledge \
     -e POSTGRES_USER=knowledge \
-    -e POSTGRES_PASSWORD="${KNOWLEDGE_PG_PASSWORD:-knowledge_local_dev}" \
-    -p 10.77.0.1:5432:5432 \
+    -e POSTGRES_PASSWORD="${KNOWLEDGE_PG_PASSWORD:?set KNOWLEDGE_PG_PASSWORD}" \
+    -p "$bind:5432:5432" \
     -v macromind_knowledge_pg:/var/lib/postgresql/data \
     --memory=3g \
     pgvector/pgvector:pg16 \
@@ -53,4 +62,4 @@ sudo docker exec macromind-knowledge-pg psql -U knowledge -d knowledge -Atc \
 sudo docker exec macromind-knowledge-pg psql -U knowledge -d knowledge -Atc \
   "select tablename from pg_tables where schemaname='public' order by 1"
 
-echo "OK server1 knowledge-pg on 10.77.0.1:5432"
+echo "OK server1 knowledge-pg on $bind:5432"

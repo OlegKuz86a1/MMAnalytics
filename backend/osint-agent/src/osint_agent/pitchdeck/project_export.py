@@ -955,6 +955,11 @@ def export(report):
         comparison_block(doc, report["comparison"])
     elif report.get("investment"):
         investment_block(doc, report["investment"])
+    review = report.get("identity_review") or {}
+    for note in [review.get("foreign"), *review.get("notes", [])]:
+        if note:
+            doc.add_heading(note["company"], 2)
+            _investment_sources(doc.add_paragraph(note["text"]), note["sources"])
     if company := report.get("company_check"):
         detail = company.get("registry_record") or {}
         profile = company.get("profile") or {}

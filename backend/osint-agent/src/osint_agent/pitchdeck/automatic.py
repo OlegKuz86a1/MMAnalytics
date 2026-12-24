@@ -74,6 +74,8 @@ def domains(report):
     found = {}
     for s in report["slides"]:
         t = s["text"].lower()
+        if s["number"] != 1 and re.search(r"\b(?:источник[и]?|sources?)\s*:", t) and "@" not in t:
+            continue
         if s["number"] != 1 and re.search(
             r"(?:контакты|сайт|реквизиты)\s+(?:заказчик|партн[её]р|инвестор|конкурент|клиент)", t
         ):
@@ -117,10 +119,12 @@ def domains(report):
 
 async def read_site(url, domain):
     """Retry a transient transport/server failure once. Never retry a denial."""
-    doc = await industry_reader.read(url, domain)
+    from . import official_sources
+
+    doc = await official_sources.read(url, domain)
     if doc.get("status") in {"unavailable", "http_502", "http_503", "http_504"}:
         await asyncio.sleep(0.6)
-        doc = await industry_reader.read(url, domain)
+        doc = await official_sources.read(url, domain)
     return doc
 
 
@@ -583,14 +587,18 @@ async def common_service(item, report, model):
 
 
 async def automatic(report, keys, model, review=None):
-    from . import identity_review
+    from . import identity_probe, identity_review, identity_roles
     from .checkpoints import checkpoint
 
     saved = await checkpoint(
         "identity",
         [
-            identity_review.RULE, v.digest(report),
-            report.get("_cover_ocr", ""), report.get("_images", {}),
+            identity_review.RULE,
+            identity_probe.VERSION,
+            identity_roles.revision(),
+            v.digest(report),
+            report.get("_cover_ocr", ""),
+            report.get("_images", {}),
         ],
         lambda: identity_review.select(report, keys, model),
         ttl=900,

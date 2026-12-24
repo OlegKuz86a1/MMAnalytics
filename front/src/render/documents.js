@@ -108,13 +108,16 @@ export function reportHTML(id,s,embedded=false) {
     return '';
   }).filter(Boolean).join(' · ');
   const outdated=s.stale?'Изменились материалы или методология. Обновите отчёт перед выгрузкой.':'';
+  const refreshing=waiting&&r&&s.stale;
+  const status=refreshing?'Обновляем отчёт по новым данным. Он появится здесь автоматически.':
+    (embedded&&waiting?'':waiting||s.error||outdated)+(waiting&&r?' Показана предыдущая версия.':'');
   return `<div class="doc-report${embedded?' unified-report':''}">
-    <div class="spread no-print">${embedded?(only?'<strong>Финансовое заключение</strong>':`<span class="muted">${r?'Версия '+r.version+', '+date(r.date):''}</span>`):`<a href="#pitch/${id}">← Чат и документы</a>`}
+    <div class="spread no-print">${embedded?(only?'<strong>Финансовое заключение</strong>':`<span class="muted">${r&&!refreshing?'Версия '+r.version+', '+date(r.date):''}</span>`):`<a href="#pitch/${id}">← Чат и документы</a>`}
     <div class="cluster">${waiting||(r?.comparison&&!s.stale&&!only)?'':btn(make,'create',!r||only)}
     ${r&&!s.stale&&!s.error&&!waiting?`<a class="btn" href="${projectBase}/${encodeURIComponent(id)}/docx?version=${r.version}">Скачать Word</a>${btn('Сохранить в PDF','print',true)}`:''}</div></div>
     <h1${embedded?' class="print-only"':''}>${only?'Финансовый отчёт':'Резюме проекта'}</h1>
     <p class="muted"${embedded?' hidden':''}${r?.methodology?' title="Методология '+esc(r.methodology.slice(0,8))+'"':''}>${esc(s.files[0].name)}${r?' · Версия '+r.version+' · '+date(r.date):''}</p>
-    <p role="status">${esc(embedded&&waiting?'':waiting||s.error||outdated)}${waiting&&r?' Показана предыдущая версия.':''}</p>
+    <p role="status">${esc(status)}</p>
     ${!r||s.stale?'':memo?investmentHTML(id,r):companySummary(r,cite)+intelligenceHTML(r,id,s.archive_batches)+(r.comparison?'':highlightsHTML(r.highlights,a=>cite({sources:[a]})))}
     ${r?.visual&&!s.stale&&!r.investment?.memo?.chapters?.length?`<div class="invest-memo im-company-report"><div class="im-content">${slideFindings(r.visual,row=>citations(row,r,id),esc)}</div></div>`:''}
     ${!embedded?files(id,s.files):''}

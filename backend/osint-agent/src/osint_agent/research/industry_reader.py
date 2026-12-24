@@ -101,7 +101,7 @@ def pdf_pages(data):
     # Local poppler, no shell or file paths from a site. Do not retain the original in the KB.
     env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
     binary = "pdftotext"
-    if root := os.getenv("MMA_LOCAL_TOOLS"):
+    if (root := os.getenv("MMA_LOCAL_TOOLS")) and (Path(root) / "usr/bin/pdftotext").is_file():
         binary = str(Path(root) / "usr/bin/pdftotext")
         env["LD_LIBRARY_PATH"] = str(Path(root) / "usr/lib/x86_64-linux-gnu")
     command = [

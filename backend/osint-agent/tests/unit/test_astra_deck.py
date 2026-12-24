@@ -190,7 +190,7 @@ async def test_synthetic_deck(tmp_path, monkeypatch):
 
 
 async def test_bridge_check_never_launches_model():
-    from scripts.astra_datapuls import exchange, frame
+    from scripts.astra_remote import exchange, frame
 
     incoming = asyncio.StreamReader()
     incoming.feed_data(frame(dict(event="ready", configured=True, model=MODEL)))
@@ -212,7 +212,7 @@ async def test_bridge_check_never_launches_model():
 
 
 async def test_bridge_call_limit():
-    from scripts.astra_datapuls import exchange, frame
+    from scripts.astra_remote import exchange, frame
 
     incoming = asyncio.StreamReader()
     incoming.feed_data(frame(dict(event="ready", configured=True, model=MODEL)))

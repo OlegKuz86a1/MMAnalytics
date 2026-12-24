@@ -5,7 +5,7 @@ import os
 import sqlite3
 import sys
 import unittest
-from contextlib import closing, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -21,7 +21,9 @@ STAMP = "2026-01-02T03:04:05Z"
 
 class Snapshot(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        contexts = ExitStack()
+        self.addCleanup(contexts.close)
+        self.root = Path(contexts.enter_context(TemporaryDirectory())).resolve()
         self.project, self.deal, self.file = (str(uuid4()) for _ in range(3))
         self.folder = self.root / self.project
         self.folder.mkdir()
@@ -91,7 +93,7 @@ class Snapshot(unittest.TestCase):
                     0,
                 ),
             )
-        self.enterContext(patch.dict(os.environ, {"PITCHDECK_DATA_DIR": str(self.root)}))
+        contexts.enter_context(patch.dict(os.environ, {"PITCHDECK_DATA_DIR": str(self.root)}))
 
     def fingerprint(self):
         return {file: file.read_bytes() for file in self.root.rglob("*") if file.is_file()}

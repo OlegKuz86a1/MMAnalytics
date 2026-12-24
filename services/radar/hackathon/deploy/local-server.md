@@ -1,20 +1,19 @@
 # Отдельный радар на домашнем сервере
 
-Сервер: `192.168.1.12` (Ryzen 5 7430U). Проект: `/opt/macromind-radar`.
-Копия независима от `https://techtrendsearcher.ru`: отдельные настройки и том данных.
+Путь установки — `/opt/macromind-radar`. Задайте `RADAR_LAN_IP` и `RADAR_WIRED_IP` в локальных настройках.
+У копии отдельные настройки и том данных.
 
 ## Адреса
 
-- С ноутбука по Wi-Fi: `http://192.168.1.12`.
-- Со второго сервера по кабелю: `http://10.77.0.1`.
+- С ноутбука по Wi-Fi: `http://${RADAR_LAN_IP}`.
+- Со второго сервера по кабелю: `http://${RADAR_WIRED_IP}`.
 - Из интернета: временный HTTPS-адрес `lhr.life` из журнала службы `radar-public-tunnel`.
 
 Адрес localhost.run меняется при переподключении и может меняться во время работы.
 Туннель предназначен для демонстрации; постоянный адрес требует отдельной настройки.
 Публичный адрес открывает тот же экземпляр, что и локальные адреса.
 
-Последний проверенный адрес на 14 октября 2026 года: `https://24c39a87dd2691.lhr.life`.
-Он не является постоянным. Получить и проверить текущий адрес на сервере:
+Команда ниже показывает текущий адрес и проверяет его доступность.
 
 ```bash
 sudo sh /opt/macromind-radar/hackathon/deploy/public-url.sh
@@ -47,7 +46,7 @@ docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d --build
 docker compose -f docker-compose.yml -f docker-compose.lan.yml ps
 curl --fail http://127.0.0.1:8000/api/health
 journalctl -u radar-public-tunnel --no-pager -n 40
-python3 hackathon/deploy/verify-demo.py http://192.168.1.12
+python3 hackathon/deploy/verify-demo.py http://${RADAR_LAN_IP}
 ```
 
 На главной странице нажмите `Edge`: должны открыться сохранённые карточки.

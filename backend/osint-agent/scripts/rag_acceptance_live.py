@@ -274,7 +274,10 @@ def main() -> int:
                 return False
             finally:
                 s.close()
-        pg_public = listening("192.168.1.12", 5432) or listening("192.168.1.13", 5432)
+        hosts = os.getenv("MMA_PG_CHECK_HOSTS", "").split(",")
+        if not any(h.strip() for h in hosts):
+            raise ValueError("Set MMA_PG_CHECK_HOSTS for the external interface check")
+        pg_public = any(listening(h.strip(), 5432) for h in hosts if h.strip())
         emit("R36", "pass" if not pg_public else "fail",
              f"pg_on_wifi_ip={pg_public} (expect False; wired-only / tunnel)")
     except Exception as exc:

@@ -1,0 +1,23 @@
+[Unit]
+Description=MMA isolated web workspaces
+After=network.target mma2-vision.service mma-search-proxy.service
+Wants=mma2-vision.service mma-search-proxy.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/apps/mma-portal/site
+EnvironmentFile=%h/apps/mma-demo/demo.env
+EnvironmentFile=%h/apps/mma-portal/link/portal.env
+ExecStart=/bin/bash ./run.sh
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+MemoryMax=10G
+TasksMax=512
+LimitCORE=0
+TimeoutStopSec=15
+KillMode=control-group
+
+[Install]
+WantedBy=default.target

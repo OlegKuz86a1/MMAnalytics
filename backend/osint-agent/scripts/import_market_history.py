@@ -21,6 +21,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -85,7 +86,6 @@ def _apply_migrations(backend: PgHistoryBackend) -> None:
         backend._conn.commit()
 
 
-PRODUCTION_HOST_MARKERS = ("10.77.0.1",)
 PRODUCTION_DB_MARKERS = ("osint", "production", "macromind")
 
 
@@ -112,9 +112,12 @@ def guard_apply_dsn(dsn: str, *, confirmed: bool) -> str | None:
     if configured and dsn == configured:
         return "dsn_matches_working_config"
     low = dsn.lower()
-    for marker in PRODUCTION_HOST_MARKERS:
-        if marker in low:
-            return f"production_host_marker:{marker}"
+    # Нельзя полагаться на фиксированный список адресов рабочих серверов.
+    target = urlsplit(dsn)
+    overrides = {"host", "hostaddr", "service", "dbname"}
+    if (target.hostname not in {"127.0.0.1", "localhost", "::1"}
+            or any(k.lower() in overrides for k, _ in parse_qsl(target.query))):
+        return "production_host_marker:nonlocal_or_overridden"
     # Имя базы: из DSN берём последний сегмент пути без параметров.
     dbname = low.rsplit("/", 1)[-1].split("?")[0]
     if dbname in PRODUCTION_DB_MARKERS:

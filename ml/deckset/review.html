@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Локальная сверка названий, имён и реквизитов с изображениями слайдов.">
+<title>MMA / Разметка презентаций</title>
+<style>
+/* Hallmark · theme: custom (by request) · shape: app screen · genre: modern-minimal · material: product · nav: document queue · signature: linked evidence rectangle · surface: absolute */
+/* Hallmark · pre-emit critique: P5 H5 E4 S5 R5 V4 · weakest: E, keep text selection and its slide aligned. */
+/*__TOKENS__*/
+:root{--signal:#ad4f20;--wash:#ffcb662e;--frame:#a14a15;--good:#426353;--shadow-line:#fff}
+:root[data-mode="dark"]{--signal:#ffc08d;--good:#abdbc6}
+*{box-sizing:border-box}
+html,body{overflow-x:clip;margin:0}
+body{background:var(--color-paper);color:var(--color-ink);font:var(--body-weight) var(--text-sm)/1.52 var(--font-body)}
+main{max-width:1650px;margin:auto;padding:0 clamp(16px,3vw,48px) 48px}
+header,nav,.line,.buttons,.item,.actions{display:flex;align-items:center;gap:var(--space-xs);flex-wrap:wrap}
+header{padding:var(--space-lg) 0 var(--space-md);border-bottom:1px solid var(--color-rule)}
+nav{padding:var(--space-md) 0}
+h1,h2{text-wrap:balance;min-width:0;overflow-wrap:break-word;line-height:1.35;margin:0;font-size:var(--text-lg);font-weight:700}
+h1{font-size:var(--text-xl)}
+p{margin:var(--space-xs) 0}
+button,select,input,textarea,.upload{min-height:38px;max-width:100%;border:1px solid var(--edge);background:var(--color-paper);font:inherit;color:inherit;padding:var(--space-xs) var(--space-sm);border-radius:var(--r-sm)}
+button,select,.upload,summary{cursor:pointer}
+:focus-visible,.upload:focus-within{outline:2px solid var(--color-focus);outline-offset:2px}
+button:disabled{background:var(--color-paper-2);color:var(--color-muted);cursor:not-allowed}
+button:active:not(:disabled){background:var(--color-paper-3);color:var(--color-ink)}
+button:not(:disabled):hover,.upload:hover{background:var(--tint)}
+button.primary{color:var(--on);background:var(--color-accent);border-color:var(--color-accent);font-weight:700}
+button.primary:not(:disabled):hover{background:var(--strong)}
+.push{margin-left:auto}
+.muted,summary,.note{color:var(--color-muted)}
+main small{font-size:var(--text-xs)}
+#counter,#step{font-variant-numeric:tabular-nums}
+#doc{width:min(330px,100%);text-overflow:ellipsis}
+#workspace{display:grid;grid-template-columns:minmax(0,1.34fr) minmax(410px,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+section{min-width:0}
+.stage{display:flex;justify-content:center;align-items:center;background:var(--color-paper-2);border:1px solid var(--color-rule);border-radius:var(--r);overflow:hidden}
+#canvas{position:relative;max-width:100%}
+img{display:block;width:auto;max-height:68vh;max-width:100%;user-select:none;touch-action:none;cursor:crosshair}
+#rect{position:absolute;background:var(--wash);border:2px solid var(--frame);box-shadow:0 0 0 1px var(--shadow-line);pointer-events:none}
+#tab{margin-bottom:var(--space-sm);min-height:38px}
+#filename{overflow-wrap:anywhere;max-width:100%}
+#status{color:var(--good);font-weight:700}
+#message{color:var(--signal);font-weight:600;min-height:1.5em}
+#text{width:100%;height:160px;resize:vertical;line-height:1.6;border-color:var(--field-edge);margin:var(--space-sm) 0 var(--space-2xs)}
+#items{max-height:34vh;overflow:auto;margin-top:var(--space-sm)}
+.item{gap:var(--space-2xs);padding:var(--space-xs) 0;border-bottom:1px solid var(--color-rule)}
+.item>button:first-child{flex:1;min-width:130px;text-align:left;border-color:var(--color-rule);overflow-wrap:anywhere}
+.item button[aria-pressed=true]{border-color:var(--signal);color:var(--signal);font-weight:700}
+.item select{width:135px}.item button,.item select,.item input{padding:var(--space-u6);min-height:36px;font-size:var(--text-xs)}
+.item button:last-child{min-width:44px}
+.item input{width:54px}
+#step{min-width:55px;text-align:center}
+.line{justify-content:space-between}
+details{margin-top:var(--space-md);border-top:1px solid var(--color-rule);padding-top:var(--space-md)}
+.actions{border-top:1px solid var(--color-rule);padding:var(--space-md) 0;margin-top:var(--space-md)}
+.upload input{position:absolute;width:1px;height:1px;opacity:0}
+#alert{color:var(--risk-ink)}
+#filters select{max-width:100%}
+@media(max-width:980px){#workspace{grid-template-columns:minmax(0,1fr)}.push{margin-left:0}#items{max-height:none}#text{height:124px}main{padding:0 16px 36px}header{padding-top:16px}#doc{width:100%}.item{padding:var(--space-u10) 0}.item>button:first-child{flex-basis:100%}button,select,.upload,.item button,.item select,.item input{min-height:44px}.item select{width:calc(50% - 3px)}}
+</style></head>
+<body><main>
+<header><h1>Разметка / MMA</h1>
+<span class="push" id="counter"></span>
+<button id="theme">Тёмная тема</button>
+<label class="upload">Открыть правки<input id="restore" type="file" accept=".json"></label>
+<button id="save">Скачать правки</button></header>
+<noscript>Для выделения текста и рамок разрешите JavaScript в браузере. Слайды хранятся на компьютере.</noscript>
+<nav id="filters" aria-label="Выбор документа">
+<select id="scope" aria-label="Выборка"><option value="train">Обучение</option><option value="validation">Проверка качества</option><option value="regression">Прежние проверки</option><option value="all">Вся подборка</option></select>
+<select id="doc" aria-label="Презентация"></select>
+<select id="mode" aria-label="Очередь"><option value="key">Приоритетные слайды</option><option value="all">Все слайды</option><option value="todo">Без проверки</option></select>
+<div class="buttons push"><button id="prev">Назад</button><span id="step"></span><button id="next">Дальше</button></div>
+</nav>
+<p id="alert" role="alert"></p>
+<div id="workspace">
+<section><div class="line" id="tab"><h2 id="filename">Читаем презентации</h2><span class="muted" id="number"></span></div>
+<div class="stage"><div id="canvas"><img src="raw/__COVER__/001.jpg" alt="Оригинал слайда" id="slide" draggable="false"><div hidden id="rect"></div></div></div>
+<p class="muted">Нажмите на найденное название справа. Чтобы уточнить границы, обведите его на слайде.</p>
+<details id="second" hidden><summary>Другой вариант распознавания изображения</summary><p id="ocr" style="overflow-wrap:anywhere"></p></details>
+<details><summary>Как размечать</summary>
+<p>Выделите фрагмент текста и укажите его тип. Если видите надпись только на картинке, добавьте её в текст. Затем обведите надпись на слайде.</p>
+<p>Сохраните написание из презентации. Покупатель и разработчик могут быть разными компаниями. Не достраивайте юрлицо по логотипу.</p>
+<p>Один номер связывает имя и должность или организацию и реквизиты. Если связь неясна, оставьте поле пустым.</p>
+<p>Если нужных сущностей нет, удалите лишние подсказки и отметьте слайд проверенным. Для обучения по изображению нужны рамки всех отмеченных фрагментов.</p>
+<p>Правки остаются в браузере. Перед закрытием скачайте их в защищённую папку. Никаких отправок в интернет.</p>
+</details></section>
+<section>
+<div class="line"><h2>Что есть на слайде</h2><span id="status"></span></div>
+<div class="line"><span id="origin" class="muted"></span><button id="correct">Исправить текст</button></div>
+<textarea id="text" aria-label="Текст слайда" spellcheck="false" readonly></textarea>
+<div class="buttons" id="editTools" hidden><button id="apply">Применить текст</button><button id="cancel">Отмена</button></div>
+<div class="buttons"><select id="type" aria-label="Тип фрагмента"></select><button id="add">Добавить выделение</button><button id="undo">Отменить правку</button></div>
+<p id="message" aria-live="polite"></p>
+<div class="line"><b id="quantity">Подсказки</b><span class="muted">Тип, роль и номер связи</span></div>
+<div id="items"></div>
+<div class="actions"><button id="accept" class="primary">Слайд проверен</button><span class="muted" id="hint"></span></div>
+</section>
+</div></main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const db=JSON.parse($('data').textContent);
+const docs=new Map(db.docs.map(d=>[d.id,d])), base=new Map(db.slides.map(s=>[s.id,s]));
+const key='mma-annotation-v1:'+db.corpus, hash=new URLSearchParams(location.hash.slice(1));
+let edits={},queue=[],id='',active=-1,historyStack=[],drawing=false,editing=false,anchor;
+const alertUser=msg=>$('alert').textContent=msg;
+const tell=msg=>$('message').textContent=msg;
+const now=()=>edits[id]||base.get(id);
+const group={train:'Обучение',validation:'Проверка',regression:'Повторная проверка'};
+function setChoices(field,entries,value){
+ field.replaceChildren(...entries.map(([v,label])=>new Option(label,v)));
+ if(entries.some(a=>a[0]===value))field.value=value;
+}
+function choose(field,values,value){setChoices(field,values.map(v=>[v,v]),value)}
+function store(){
+ try{localStorage.setItem(key,JSON.stringify(edits,(name,value)=>name==='second'?undefined:value))}catch(e){alertUser('Браузер не сохранил правки. Скачайте их перед выходом.')}
+}
+function change(fn){
+ const copy=structuredClone(now());
+ historyStack.push(now());if(historyStack.length>40)historyStack.shift();
+ copy.reviewed=false;fn(copy);edits[id]=copy;store()
+}
+function filters(){
+ const value=$('doc').value||hash.get('doc');
+ const docsHere=db.docs.filter(d=>$('scope').value==='all'||d.split===$('scope').value);
+ setChoices($('doc'),[['all','Все презентации'],...docsHere.map(d=>[d.id,d.files[0]])],value);
+ queue=docsHere.flatMap(d=>db.slides.filter(s=>d.id===s.doc && ($('doc').value==='all'||s.doc===$('doc').value) && !s.duplicate && ($('mode').value==='all'||($('mode').value==='key'?s.stage:!edits[s.id]?.reviewed)))).map(s=>s.id);
+ go(queue.includes(id)?id:queue[0])
+}
+function go(next){
+ id=next;active=-1;drawing=false;historyStack=[];edit(false);tell('');
+ $('workspace').hidden=!id;$('workspace').style.display=id?'grid':'none';
+ const i=queue.indexOf(id);
+ $('prev').disabled=i<=0;$('next').disabled=i<0||i===queue.length-1;
+ $('step').textContent=(id?i+1:0)+' / '+queue.length;
+ if(!id){alertUser('В этой очереди нет слайдов. Выберите все слайды.');return}
+ alertUser('');
+ const page=now(),d=docs.get(page.doc);
+ $('filename').textContent=d.files[0].replace(/\.[^.]+$/,'');
+ $('number').textContent='Слайд '+page.page+(page.stage?' / '+page.stage:'');
+ $('origin').textContent=group[d.split]+' / '+(page.method==='OCR'?'Распознано по изображению':page.method==='PDF'?'Текст документа':'Исправленный текст');
+ $('second').hidden=!page.second;$('second').open=false;$('ocr').textContent=page.second||'';
+ $('slide').src=base.get(id).image;
+ $('slide').onerror=()=>alertUser('Изображение недоступно. Проверьте папку raw рядом с файлом разметки.');
+ location.hash=new URLSearchParams({scope:$('scope').value,doc:$('doc').value,mode:$('mode').value,id});
+ draw()
+}
+function edit(enabled){
+ editing=enabled;$('text').readOnly=!enabled;
+ $('editTools').style.display=enabled?'flex':'none';
+ for(const x of ['add','prev','next','mode','doc','scope','type','undo','accept','correct','restore'])$(x).disabled=enabled;
+ $('items').inert=enabled;
+ if(enabled){$('text').focus();tell('Сохраним выделения вне исправленного участка. Правку можно отменить.')}
+}
+function showBox(b){
+ const r=$('rect');r.hidden=!b;
+ if(b)Object.assign(r.style,{left:b[0]/10+'%',top:b[1]/10+'%',width:(b[2]-b[0])/10+'%',height:(b[3]-b[1])/10+'%'})
+}
+function selectSpan(index){
+ active=index;
+ for(const [i,row] of Array.from($('items').children).entries())row.firstChild?.setAttribute('aria-pressed',String(i===index));
+ const s=now().spans[index];
+ showBox(s?.box);
+ if(s){
+  const t=$('text');t.focus({preventScroll:true});
+  t.setSelectionRange(s.start,s.end);
+  t.scrollTop=Math.max(0,(t.scrollHeight-t.clientHeight)*s.start/Math.max(1,t.value.length));
+  tell(s.box?'Сверьте границы выделения с надписью.':'Обведите фрагмент на слайде.')
+ }
+}
+function draw(){
+ const page=now(),n=page.spans.length;
+ $('counter').textContent='Проверено '+Object.values(edits).filter(v=>v.reviewed).length+' из '+db.slides.filter(v=>!v.duplicate).length;
+ $('status').textContent=page.reviewed?'Проверено':'Черновик';
+ $('accept').textContent=page.reviewed?'Вернуть в работу':'Слайд проверен';
+ $('undo').disabled=!historyStack.length;
+ $('quantity').textContent='Фрагменты ('+n+')';
+ $('text').value=page.text;$('items').replaceChildren();showBox(page.spans[active]?.box);
+ $('hint').textContent=page.spans.some(x=>!x.box)?'Есть фрагменты без рамок. Пока только для GLiNER.':n?'Сверьте текст и рамки.':'Пустая разметка подходит, если сущностей нет.';
+ if(!n)$('items').textContent='Выделите название или имя в тексте и добавьте его в список.';
+ page.spans.forEach((s,i)=>{
+  const row=document.createElement('div');row.className='item';
+  const btn=document.createElement('button');btn.textContent=s.text+(s.box?'':' (без рамки)');btn.onclick=()=>selectSpan(i);
+  btn.setAttribute('aria-pressed',String(i===active));btn.title='Показать на слайде';row.append(btn);
+  for(const [field,title,labels] of [['label','Тип',db.labels],['role','Роль',db.roles]]){
+   const select=document.createElement('select');choose(select,labels,s[field]);
+   select.setAttribute('aria-label',title+' фрагмента '+(i+1));
+   select.onchange=()=>{change(c=>c.spans[i][field]=select.value);active=i;draw()};row.append(select)
+  }
+  const link=document.createElement('input');link.placeholder='№';link.inputMode='numeric';link.maxLength=3;link.value=s.pair;link.title='Номер связи на слайде';link.setAttribute('aria-label','Номер связи '+(i+1));
+  link.onchange=()=>{change(c=>c.spans[i].pair=link.value.replace(/\D/g,''));draw()};row.append(link);
+  const del=document.createElement('button');del.textContent='Убрать';del.setAttribute('aria-label','Убрать фрагмент '+(i+1));del.onclick=()=>{change(c=>c.spans.splice(i,1));active=-1;draw();tell('Фрагмент убран. Можно отменить правку.')};row.append(del);
+  $('items').append(row)
+ })
+}
+$('add').onclick=()=>{
+ const t=$('text');let a=t.selectionStart,b=t.selectionEnd;
+ while(a<b&&/\s/.test(t.value[a]))a++;while(b>a&&/\s/.test(t.value[b-1]))b--;
+ if(a===b)return tell('Сначала выделите слова в тексте слайда.');
+ if(now().spans.some(s=>s.start<b && s.end>a))return tell('Этот фрагмент уже размечен. Уберите прежнее выделение или измените его тип.');
+ change(p=>p.spans.push({start:a,end:b,text:t.value.slice(a,b),label:$('type').value,role:db.roles[0],pair:'',method:'ручная',box:null}));
+ active=now().spans.length-1;draw();selectSpan(active);$('items').scrollTop=$('items').scrollHeight
+};
+function point(e){
+ const r=$('slide').getBoundingClientRect();
+ return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height].map(v=>Math.max(0,Math.min(1000,Math.round(v*1000))))
+}
+function region(e){const [x,y]=point(e),[a,b]=anchor;return [Math.min(a,x),Math.min(b,y),Math.max(a,x),Math.max(b,y)]}
+$('slide').onpointerdown=e=>{
+ if(editing||e.button!==0)return;
+ if(active<0)return tell('Сначала нажмите на нужный фрагмент в списке.');
+ drawing=true;anchor=point(e);$('slide').setPointerCapture(e.pointerId)
+};
+$('slide').onpointermove=e=>{if(drawing)showBox(region(e))};
+$('slide').onpointercancel=()=>{drawing=false;draw()};
+$('slide').onpointerup=e=>{
+ if(!drawing)return;drawing=false;const b=region(e);
+ if(b[2]-b[0]>=3 && b[3]-b[1]>=3)change(p=>p.spans[active].box=b);
+ draw();tell('')
+};
+$('undo').onclick=()=>{if(historyStack.length){edits[id]=historyStack.pop();active=-1;store();draw();tell('Правка отменена.')}};
+$('correct').onclick=()=>edit(true);
+function finishEdit(){edit(false);$('prev').disabled=queue.indexOf(id)<=0;$('next').disabled=queue.indexOf(id)>=queue.length-1;active=-1;draw();tell('')}
+$('cancel').onclick=finishEdit;
+$('apply').onclick=()=>{const t=$('text').value;if(t!==now().text)change(p=>{let a=0,b=0;
+ while(a<Math.min(p.text.length,t.length)&&p.text[a]===t[a])a++;
+ while(b<Math.min(p.text.length,t.length)-a&&p.text[p.text.length-1-b]===t[t.length-1-b])b++;
+ const delta=t.length-p.text.length;
+ p.spans=p.spans.filter(s=>s.end<=a||s.start>=p.text.length-b);
+ for(const s of p.spans)if(s.start>=p.text.length-b){s.start+=delta;s.end+=delta}
+ p.text=t;p.method='manual'});finishEdit()};
+$('accept').onclick=()=>{
+ const old=now().reviewed;
+ if(!old&&!$('slide').naturalWidth)return tell('Сначала дождитесь загрузки слайда.');
+ if(!old&&!now().spans.length&&!confirm('На слайде нет ни одной нужной сущности?'))return;
+ change(p=>p.reviewed=!old);draw();tell(old?'Можно продолжить правки.':'Проверка сохранена в браузере. Переходите к следующему слайду.')
+};
+$('prev').onclick=()=>go(queue[queue.indexOf(id)-1]);$('next').onclick=()=>go(queue[queue.indexOf(id)+1]);
+for(const field of ['doc','scope','mode'])$(field).onchange=filters;
+$('save').onclick=()=>{
+ const a=document.createElement('a');a.download='mma-review-'+new Date().toISOString().slice(0,10)+'.json';
+ a.href=URL.createObjectURL(new Blob([JSON.stringify({corpus:db.corpus,edits},(name,value)=>name==='second'?undefined:value)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+};
+function check(obj){
+ for(const [k,v] of Object.entries(obj)){
+  if(!base.has(k)||base.get(k).duplicate||v.id!==k||v.img_sha!==base.get(k).img_sha||!Array.isArray(v.spans)||typeof v.text!=='string'||typeof v.reviewed!=='boolean'||v.spans.some(s=>v.text.slice(s.start,s.end)!==s.text||!db.labels.includes(s.label)||!db.roles.includes(s.role)||s.box&&(!Array.isArray(s.box)||s.box.length!==4||!s.box.every(Number.isInteger))))throw Error();
+  obj[k]={...base.get(k),text:v.text,reviewed:v.reviewed,spans:v.spans,method:v.method}
+ }
+ return obj
+}
+$('restore').onchange=async e=>{
+ try{
+  const obj=JSON.parse(await e.target.files[0].text());if(obj.corpus!==db.corpus)throw Error();
+  const incoming=check(obj.edits);
+  if(!Object.keys(incoming).length)return alertUser('В этом файле нет правок.');
+  if(Object.keys(edits).length&&!confirm('Заменить текущие правки загруженным файлом?'))return;
+  edits=incoming;store();filters()
+ }catch{alertUser('Нужен файл правок из этой версии подборки.')}finally{e.target.value=''}
+};
+$('theme').onclick=()=>{const root=document.documentElement;root.dataset.mode=root.dataset.mode==='dark'?'light':'dark';$('theme').textContent=root.dataset.mode==='dark'?'Светлая тема':'Тёмная тема'};
+choose($('type'),db.labels,db.labels[0]);
+for(const name of ['scope','mode'])if([...$(name).options].some(o=>o.value===hash.get(name)))$(name).value=hash.get(name);
+id=hash.get('id');filters();
+try{edits=check(JSON.parse(localStorage.getItem(key)||'{}'));filters()}catch{alertUser('Не удалось открыть сохранённые правки. Скачайте резервную копию перед выходом.')}
+</script></body></html>

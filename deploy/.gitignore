@@ -15,3 +15,7 @@ credentials/
 tmp*/
 !ops/grafana/dashboard.json
 !ops/grafana/gpu.json
+
+# Deployment source and entirely fictional training materials.
+!portal/link.conf
+!portal/examples.json

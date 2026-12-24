@@ -40,6 +40,32 @@ test('one report and one chat, no duplicate composer on documents',()=>{
   assert.doesNotMatch(html,/#pitch|#company/);
 });
 
+test('registry preview is provisional, escaped, and replaced by checked financials',()=>{
+  const candidate={company:'<script>Компания</script>',inn:'1234567890',basis:'<b>Сверка</b>',
+    registry:'javascript:alert(1)',slides:[4,16],ogrn:'1027700132195',
+    years:[{year:2024,revenue:200,net_profit:-5,url:'https://bo.nalog.gov.ru/download/bfo/pdf/71'}]};
+  for(const stage of ['reading','checking']){
+    const r={...record(),workflow:{stage,candidate},verification_state:'checking'};
+    if(stage==='reading')Object.assign(r,{status:'running',done_slides:2,total_slides:7});
+    const html=progressHTML(r,null,'report');
+    assert.match(html,/Предварительное совпадение в Чеко/);
+    assert.match(html,/ИНН 1234567890/);
+    assert.match(html,/убыток 5 ₽/);
+    assert.match(html,/ОГРН 1027700132195/);
+    assert.match(html,/Отчётность ФНС/);
+    assert.match(html,/slides\/16\/image/);
+    assert.doesNotMatch(html,/javascript:|<script>|<b>Сверка|Чеко подтвердил|ИНН 1111111111/);
+  }
+  const r={...record(),workflow:{stage:'report',candidate}};
+  r.verification.years=[{year:2025,revenue:0,net_profit:5}];
+  r.verification.registry='https://checko.ru/company/1027700132195';
+  const html=progressHTML(r,null,'report');
+  assert.match(html,/Чеко подтвердил ИНН 1111111111/);
+  assert.match(html,/href="https:\/\/checko.ru\/company\/1027700132195"/);
+  assert.match(html,/2025 год выручка 0 ₽, чистая прибыль 5 ₽/);
+  assert.doesNotMatch(html,/Предварительное|1234567890/);
+});
+
 test('workflow does not report completion while verification or generation is running',()=>{
   const data=record(), s=snapshot();
   assert.equal(projectStage(data,s),'done');
@@ -49,6 +75,10 @@ test('workflow does not report completion while verification or generation is ru
   assert.equal(projectStage(data,{...s,building:true,state:'В работе'}),'report');
   assert.equal(projectStage(data,{...s,error:'Ошибка'}),'failed');
   assert.equal(projectStage(data,{...s,stale:true}),'review');
+  const refreshing=reportHTML('abc',{...s,state:'Сверяем',stale:true},true);
+  assert.match(refreshing,/Обновляем отчёт по новым данным/);
+  assert.doesNotMatch(refreshing,/Показана предыдущая версия|Скачать Word/);
+  assert.match(reportHTML('abc',{...s,state:'Сверяем'},true),/Показана предыдущая версия/);
   assert.equal(projectStage({...data,verification_state:'partial'},s),'review');
   assert.equal(projectStage({...data,workflow:{stage:'idle'}},{}),'idle');
 });

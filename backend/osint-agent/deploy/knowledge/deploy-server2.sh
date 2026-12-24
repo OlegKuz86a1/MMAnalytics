@@ -2,6 +2,15 @@
 # Deploy Qwen3-Embedding-0.6B CPU service on server 2 (Task2 Stage F).
 set -euo pipefail
 
+bind="${KNOWLEDGE_EMBED_HOST:-127.0.0.1}"
+python3 - "$bind" <<'PYTHON'
+import ipaddress, sys
+ip = ipaddress.IPv4Address(sys.argv[1])
+if not (ip.is_loopback or any(ip in ipaddress.ip_network(net)
+                             for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))):
+    raise SystemExit("Use a loopback or private IPv4 address")
+PYTHON
+
 PW="${SUDO_PW:?set SUDO_PW}"
 ASKPASS="$(mktemp)"
 trap 'rm -f "$ASKPASS"' EXIT
@@ -57,12 +66,12 @@ pkill -f "uvicorn embedding_service:app" 2>/dev/null || true
 sleep 1
 cd "$BASE/services/embedding"
 nohup "$BASE/venv/bin/uvicorn" embedding_service:app \
-  --host 10.77.0.2 --port 8091 \
+  --host "$bind" --port 8091 \
   >"$SRV/work/embedding.log" 2>&1 &
 echo $! >"$SRV/work/embedding.pid"
 sleep 8
-curl -sS -m 5 "http://127.0.0.1:8091/health/ready" || true
+curl -sS -m 5 "http://$bind:8091/health/ready" || true
 echo
-curl -sS -m 5 "http://127.0.0.1:8091/health/live" || true
+curl -sS -m 5 "http://$bind:8091/health/live" || true
 echo
-echo "OK server2 embedding on 10.77.0.2:8091"
+echo "OK server2 embedding on $bind:8091"

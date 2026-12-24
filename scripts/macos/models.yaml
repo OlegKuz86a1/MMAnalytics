@@ -14,9 +14,11 @@ services:
     read_only: true
     tmpfs:
       - /tmp:mode=0700
+    environment:
+      MMA_MODEL_SSH: "${MMA_MODEL_SSH:?Set MMA_MODEL_SSH}"
     volumes:
       - ./.mma-dev/models_ed25519:/run/key:ro
-      - ./scripts/macos/known_hosts:/run/pin:ro
+      - ./.mma-dev/known_hosts:/run/pin:ro
     # The key is dedicated to these two tunnels and never mounted in the API or UI.
     entrypoint: ["/bin/sh", "-ec"]
     command:
@@ -29,4 +31,4 @@ services:
           -o ConnectTimeout=8 -o ExitOnForwardFailure=yes \
           -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
           -L 127.0.0.1:8090:127.0.0.1:8090 -L 127.0.0.1:18096:127.0.0.1:18096 \
-          datapuls@192.168.1.250
+          -- "$$MMA_MODEL_SSH"

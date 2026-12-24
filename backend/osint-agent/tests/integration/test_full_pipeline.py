@@ -414,7 +414,7 @@ class TestErrorHandling:
     @pytest.mark.asyncio
     async def test_shodan_unknown_ip(self, hub):
         """Shodan возвращает found=False для неизвестного IP."""
-        result = await hub.fetch("shodan", {"ip": "192.168.1.1"})
+        result = await hub.fetch("shodan", {"ip": "192.0.2.1"})
         # Mock не знает этот IP → found=False
         assert result.success
         assert result.data.get("found") is False

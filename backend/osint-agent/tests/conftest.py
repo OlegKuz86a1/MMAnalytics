@@ -41,3 +41,19 @@ async def mock_connector():
             return True
 
     return MockConnector()
+
+
+@pytest.fixture
+def local_review_profile(monkeypatch):
+    """Use a synthetic local profile without reading the developer's private .env."""
+    from osint_agent.research import review
+
+    def read_profile(path, *, interpolate):
+        assert path.name == "qwen4-test.env" and not interpolate
+        return {
+            "LLM_PROVIDER": "local",
+            "LLM_MODEL": "qwen4",
+            "LLM_BASE_URL": "http://127.0.0.1:18095/v1",
+        }
+
+    monkeypatch.setattr(review, "dotenv_values", read_profile)

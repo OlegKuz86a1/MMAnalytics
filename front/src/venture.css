@@ -18,6 +18,7 @@
 .venture-stage{display:flex;align-items:center;gap:var(--space-u6) var(--space-md);flex-wrap:wrap;font-size:13px}
 .venture-stage strong{font-weight:650}
 .venture-stage span{color:var(--color-muted)}
+.venture-stage span a{text-decoration:underline;text-underline-offset:.18em;color:var(--color-ink)}
 .venture-stage .btn{margin-inline-start:auto;min-height:34px;font-size:13px}
 .venture-stage:not([data-step="done"]){padding:var(--space-u14) var(--section-inset);background:var(--tint);border-radius:14px}
 .venture-stage ol{display:flex;gap:var(--space-xs) var(--space-lg);flex-basis:100%;margin:0 0 var(--space-u6);padding:0;list-style:none;color:var(--color-muted);flex-wrap:wrap}

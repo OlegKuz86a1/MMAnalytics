@@ -198,7 +198,10 @@ async def session(key: str):
         }
     if report and not stale and report.get("intelligence"):
         report["eis_summary"] = eis_summary.summarize(report["intelligence"], report.get("date"))
-    if report and not stale and not report.get("finance_only") and (
+    # Only the portal seeds a saved, explicitly fictional edition. A new
+    # document or a regenerated report goes through the usual analysis.
+    sample = bool(report and report.get("sample") and os.getenv("MMA_DEMO_SPACE") == "1")
+    if report and not stale and not sample and not report.get("finance_only") and (
         not report.get("comparison") or report.get("underwriting")
     ):
         report["investment"] = investment.compose(
@@ -409,10 +412,11 @@ async def generate(key, rec, folder, docs):
                     event_log.cancelled()
                     return
                 progress("Проверяем инвестиционные тезисы по документам")
-                await investment.prepare(folder, report, docs, client)
-                await investment_sections.prepare(folder, report, docs, client, progress)
+                with checkpoints.measure("sections"):
+                    await investment_sections.prepare(folder, report, docs, client, progress)
                 progress("Проверяем финансовые показатели и сценарии")
-                await _add_finance(key, folder, report, docs, client)
+                with checkpoints.measure("finance"):
+                    await _add_finance(key, folder, report, docs, client)
                 knowledge = None
                 if report.get("finance_only") or report.get("comparison"):
                     await orchestrator.visual_stage(folder, report, docs, rec, client, progress)
@@ -425,6 +429,10 @@ async def generate(key, rec, folder, docs):
                             company_knowledge.prepare, folder, rec, docs, report, packet
                         )
                 if folder.exists():
+                    with checkpoints.measure("summary"):
+                        await investment.prepare_fallback(
+                            folder, report, docs, client, rec.get("verification")
+                        )
                     progress("Публикуем отчёт")
                     def unchanged():
                         if api.workspace_inference() and not api.get_repository().jobs.unchanged(key):

@@ -170,5 +170,7 @@ async def corroborate(client, key, report):
             raise automatic.UnresolvedError("Связь команды с одним юрлицом не подтверждена.")
         return None
     result = selected[0]
+    if not hints:
+        result.identity["cover_director_verified"] = True
     result.identity["related_entities"] = related
     return result

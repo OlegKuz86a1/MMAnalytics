@@ -1,6 +1,6 @@
 import {financeOverview} from './finance.js';
 import {intelligenceHTML} from './intelligence.js';
-import {getAnalysis, autoVerify} from '../api/pitchDeck.js';
+import {getAnalysis, autoVerify, slideImageUrl} from '../api/pitchDeck.js';
 import {projectRequest} from '../api/documents.js';
 import {draft} from './attachments.js';
 import {
@@ -42,6 +42,34 @@ function title(record,s){
   return `<h1>${esc(name)}</h1>${facts.some(Boolean)?`<p class="muted">${facts.filter(Boolean).map(esc).join(', ')}</p>`:''}`;
 }
 
+function companyProgress(record,stage){
+  if(!activeStages.includes(stage))return '';
+  const check=stage==='report'?currentVerification(record):null;
+  const candidate=stage!=='report'?record.workflow?.candidate:null;
+  const company=check||candidate;
+  const inn=check?.profile?.inn||candidate?.inn;
+  if(!company||!inn)return '';
+  const label=check?'Чеко подтвердил ИНН '+esc(inn):'Предварительное совпадение в Чеко';
+  const name=candidate?esc(company.company)+', ИНН '+esc(inn):esc(company.company);
+  const source=/^https:\/\/checko\.ru\/company\/\d{13}$/.test(company.registry)?
+    `<a href="${esc(company.registry)}" target="_blank" rel="noopener noreferrer">${name}</a>`:name;
+  const row=(company.years||[]).filter(y=>Number.isSafeInteger(y.year)&&
+    (Number.isFinite(y.revenue)||Number.isFinite(y.net_profit))).sort((a,b)=>b.year-a.year)[0];
+  const money=n=>n.toLocaleString('ru-RU')+' ₽';
+  const figures=row?[Number.isFinite(row.revenue)?'выручка '+money(row.revenue):'',
+    Number.isFinite(row.net_profit)?(row.net_profit<0?'убыток ':'чистая прибыль ')+money(Math.abs(row.net_profit)):''
+  ].filter(Boolean).join(', '):'';
+  const links=(company.slides||[]).filter(n=>Number.isSafeInteger(n)&&n>0&&
+    (candidate?record.filename?.toLowerCase().endsWith('.pdf'):record.result?.slides?.some(s=>s.number===n&&s.has_image)))
+    .map(n=>`<a href="${esc(slideImageUrl(record.id,n))}" target="_blank" rel="noopener noreferrer" aria-label="Слайд ${n}">${n}</a>`);
+  const filing=/^https:\/\/bo\.nalog\.gov\.ru\/download\/bfo\/pdf\/\d+$/.test(row?.url)?
+    ` <a href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">Отчётность ФНС</a>`:'';
+  return `<span><strong>${label}</strong> · ${source}${company.ogrn?' · ОГРН '+esc(company.ogrn):''}</span>
+    ${company.basis||check?.binding?`<span>${esc(company.basis||check.binding)}</span>`:''}
+    ${links.length?`<span>${links.length>1?'Слайды':'Слайд'} ${links.join(', ')}</span>`:''}
+    ${figures?`<span>За ${row.year} год ${figures}.${filing}</span>`:''}`;
+}
+
 export function progressHTML(record,s,tab){
   const stage=projectStage(record,s);
   const active=activeStages.includes(stage);
@@ -52,7 +80,6 @@ export function progressHTML(record,s,tab){
   const log=active&&record.workflow?.progress;
   const elapsed=log?Math.floor(log.seconds/60)+' мин '+(log.seconds%60)+' с':'';
   const warning=stage==='report'&&['review','failed'].includes(record.verification_state);
-  const registry=stage==='report'&&currentVerification(record)?.profile?.inn;
   const steps=active?activeStages.map((key,i)=>{
     const passed=activeStages.indexOf(stage)>i;
     const issue=key==='checking'&&warning;
@@ -65,7 +92,7 @@ export function progressHTML(record,s,tab){
   return `<div class="venture-stage" data-step="${stage}">
     ${steps?`<ol>${steps}</ol>`:`<strong>${title}</strong>`}
     ${warning?`<span>${esc(record.verification_message||'Компания не подтверждена.')} Анализ документов продолжается.</span>`:''}
-    ${registry?`<span>Чеко подтвердил ИНН ${esc(registry)}. ${record.verification.profile.domain?'':'Рынок изучаем по презентации.'}</span>`:''}
+    ${companyProgress(record,stage)}
     ${decision&&stage==='review'&&!s.error&&!s.state?'<span>Получателя указал аналитик. Проверьте условия сделки.</span>':note&&note!==labels[stage]?`<span>${esc(note)}</span>`:''}
     ${log?`<span>В работе ${elapsed} · Сохранено результатов: ${Number(log.completed)}${log.partial?' · Требуют проверки: '+Number(log.partial):''}</span>
       ${log.heartbeat>45?'<span>Сервер давно не обновлял статус. Проверяем связь.</span>':''}`:''}

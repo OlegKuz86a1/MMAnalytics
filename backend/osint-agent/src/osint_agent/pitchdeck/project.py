@@ -91,7 +91,11 @@ def public_rows(v):
     if owner := v.get("product_owner"):
         yield from row("legal", f"Правообладатель {owner['product']} по лицензии — {v['company']}.",
                        owner["source"])
-        yield from row("legal", f"Реквизиты правообладателя · ИНН {v['profile']['inn']}", owner["details"])
+        yield from row(
+            "legal", f"Реквизиты правообладателя · ИНН {v['profile']['inn']}", owner["details"]
+        )
+    elif v.get("profile_only"):
+        yield from row("legal", f'Сайт компании {v["company"]}. {v["binding"]}', v["binding_url"])
     elif v.get("binding_url") and v["binding_url"] != v.get("registry"):
         yield from row(
             "legal", f"Реквизиты на сайте компании · ИНН {v['profile']['inn']}", v["binding_url"]
@@ -456,8 +460,8 @@ async def build(folder, rec, docs, client, progress):
             if prev.get(collection):
                 result[collection] = prev[collection]
     diligence.align_answers(result)
-    from . import company_memo, recipient, verification as registry
-
+    from . import company_memo, recipient
+    from . import verification as registry
     from .ocr import recognize
 
     cover = folder / "slide-1.png"
@@ -465,8 +469,13 @@ async def build(folder, rec, docs, client, progress):
     if verification and cover.is_file() and not recipient.signals(docs)[0]:
         cover_text = await asyncio.to_thread(recognize, cover.read_bytes())
     result["recipient"] = await discovery.limited(
-        recipient.assess, docs, verification, registry.credentials().get("CHECKO_API_KEY"), cover_text,
-        seconds=32, default=dict(state="review", text="Сверка получателя инвестиций с Чеко не завершилась."),
+        recipient.assess,
+        docs,
+        verification,
+        registry.credentials().get("CHECKO_API_KEY"),
+        cover_text,
+        seconds=32,
+        default=dict(state="review", text="Сверка получателя инвестиций с Чеко не завершилась."),
     )
     if verification:
         result["officers"] = await discovery.limited(

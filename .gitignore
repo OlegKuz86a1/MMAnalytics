@@ -64,6 +64,8 @@ coverage/
 
 # Runtime company data, private documents, caches, databases
 /.mma-dev/
+/scripts/macos/known_hosts
+/front/dist-home/
 /MMA-macOS-Dev.zip
 /runtime/
 /projects/

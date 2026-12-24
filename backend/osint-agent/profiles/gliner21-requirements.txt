@@ -1,0 +1,8 @@
+# Separate CPU-only interpreter for identity_ner.py. Install torch from the CPU wheel index.
+torch==2.8.0+cpu
+gliner==0.2.24
+transformers==4.57.6
+sentencepiece==0.2.1
+protobuf==6.33.5
+tokenizers==0.22.2
+safetensors==0.8.0

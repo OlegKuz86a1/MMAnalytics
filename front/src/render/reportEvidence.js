@@ -52,7 +52,7 @@ export function recipientSummary(report,cite){
     <p>${esc(role.text)}</p>${cite({sources:rows(role.sources)})}
     ${c?`<p><b>Кандидат для проверки</b><br>${esc(c.company)}, ИНН ${esc(c.inn)}. ${esc(c.text)}</p>
       ${cite({sources:rows(c.sources)})}`:''}
-    ${!['named','analyst'].includes(role.state)?'<p>Запросите условия сделки с названием и ИНН получателя.</p>':''}
+    ${!['named','analyst'].includes(role.state)&&!(c&&report.group_finance)?'<p>Запросите условия сделки с названием и ИНН получателя.</p>':''}
   </div>`;
 }
 
@@ -221,6 +221,42 @@ export function marketSummary(report,cite,embedded=false){
     </section>`;
 }
 
+function groupFinances(group,cite){
+  if(!group)return '';
+  const linked=rows(group.companies).filter(c=>c.connected);
+  const other=rows(group.companies).filter(c=>!c.connected);
+  const entry=item=>`<p>${esc(item.text)}</p>${cite(item)}`;
+  const amounts=a=>`<td data-label="Выручка">${esc(a.revenue)}</td>
+    <td data-label="За год">${esc(a.change)}</td>
+    <td data-label="Чистая прибыль">${esc(a.profit)}</td>`;
+  const line=c=>{
+    const annual=rows(c.years).find(a=>a.year===group.year);
+    const history=rows(c.years).filter(a=>a!==annual);
+    const refs=[...rows(c.sources),...rows(annual?.sources)];
+    return `<tr><th scope="row"><strong>${esc(c.company)}</strong><br>ИНН ${esc(c.inn)}
+      <div class="im-note">${esc(c.basis)}</div>${cite({sources:refs})}</th>
+      ${annual?amounts(annual):`<td colspan="3">${esc(c.note||'Нет данных')}</td>`}</tr>
+      ${history.length?`<tr class="im-group-past"><td colspan="4">
+        <details class="im-market-more"><summary aria-label="Предыдущие годы · ${esc(c.company)}">Предыдущие годы</summary>
+          <table><thead><tr><th>Год</th><th>Выручка</th><th>За год</th><th>Чистая прибыль</th></tr></thead>
+          <tbody>${history.map(a=>`<tr><th scope="row">${esc(a.year)}${cite(a)}</th>${amounts(a)}</tr>`).join('')}</tbody></table>
+        </details></td></tr>`:''}`;
+  };
+  const table=list=>`<table><thead><tr><th>Компания</th><th>Выручка</th><th>За год</th><th>Чистая прибыль</th></tr></thead>
+    <tbody>${list.map(line).join('')}</tbody></table>`;
+  const changes=rows(group.changes);
+  return `<article class="im-group im-specs">
+    <h4>Финансы и структура группы</h4>
+    <p class="im-note">Сверка с Чеко · ${esc(date(group.checked))}</p>
+    ${rows(group.insights).map(entry).join('')}
+    ${linked.length?`<details class="im-market-more"><summary>Показатели по компаниям · ${esc(group.year)} год (${linked.length})</summary>${table(linked)}</details>`:''}
+    ${other.length?`<details class="im-market-more"><summary>Другие совпадения · ${esc(group.year)} год (${other.length})</summary>
+      <p>Эти компании не участвуют в сравнении выручки.</p>${table(other)}</details>`:''}
+    ${changes.length?`<details class="im-market-more"><summary>Изменения состава учредителей (${changes.length})</summary>
+      ${changes.map(entry).join('')}</details>`:''}
+  </article>`;
+}
+
 function registryReview(report,cite){
   const review=report.identity_review;
   const list=rows(review?.candidates);
@@ -243,7 +279,7 @@ function registryReview(report,cite){
     <p>${esc(best.activity||'')}</p>
     ${best.reasons.slice(1).map(text=>`<p>${esc(text)}</p>`).join('')}
     ${cite({sources:ownSources})}
-    <p class="im-note">Сверка с Чеко · ${esc(date(review.checked))}. ${review.incomplete?'Список неполный. ':''}Финансовые показатели этих компаний в расчёт не вошли.</p>
+    <p class="im-note">Сверка с Чеко · ${esc(date(review.checked))}. ${review.incomplete?'Список неполный. ':''}${report.group_finance?'':'Финансовые показатели этих компаний в расчёт не вошли.'}</p>
     ${button(best)}
     ${rest.length?`<details class="im-basis-fold"><summary>Другие совпадения (${rest.length})</summary>
       <table><thead><tr><th>Организация</th><th>Деятельность и основания</th></tr></thead><tbody>${rest.map(row).join('')}</tbody></table>
@@ -253,10 +289,27 @@ function registryReview(report,cite){
 }
 
 export function companySummary(report,cite){
+  if(report.sample)return '<p class="im-note">Учебный проект. Компания и цифры вымышлены. Все расчёты опираются на приложенный документ.</p>';
   const c=report.company_check;
+  const group=groupFinances(report.group_finance,cite);
   if(!c?.company||!c.profile?.inn){
     if(report.finance_only)return '';
-    if(report.identity_review?.candidates?.length)return registryReview(report,cite)+recipientSummary(report,cite);
+    const foreign=report.identity_review?.foreign;
+    if(foreign){
+      const recipient=report.recipient;
+      return `<article class="im-company"><h4>Компания в презентации</h4>
+        <p><strong>${esc(foreign.company)}</strong></p>
+        <p>${esc(foreign.text)}</p>${cite(foreign)}
+        <p class="im-note">Российский ИНН и финансовые показатели из Чеко к проекту не привязаны.</p></article>
+        ${recipient?.state==='named'?recipientSummary(report,cite):''}`;
+    }
+    const notes=rows(report.identity_review?.notes);
+    if(notes.length||report.identity_review?.candidates?.length||group){
+      const evidence=notes.length?`<article class="im-company"><h4>Что известно о юрлице</h4>
+        ${notes.map(n=>`<p><strong>${esc(n.company)}</strong></p><p>${esc(n.text)}</p>${cite(n)}`).join('')}
+        <p class="im-note">Финансовая отчётность этих компаний в расчёт не вошла.</p></article>`:'';
+      return registryReview(report,cite)+evidence+recipientSummary(report,cite)+group;
+    }
     return recipientSummary(report,cite)+'<p class="im-note">Связь проекта с юрлицом не подтверждена. Финансовая отчётность компании в расчёт не вошла.</p>';
   }
   const record=c.registry_record||{};
@@ -282,7 +335,7 @@ export function companySummary(report,cite){
     ${related.length?`<p>Участники команды также связаны с другими юрлицами. Их финансовые показатели в отчёт не включены.</p>
     ${related.map(x=>`<p>${esc(x.company)} · ИНН ${esc(x.inn)}</p>${cite({sources:[{url:x.url}]})}`).join('')}`:''}
     ${!report.recipient&&(related.length||record.active===false)?'<p><b>До сделки</b> уточните, какое юрлицо привлекает деньги и кому принадлежат права на продукт.</p>':''}
-  </article>${recipientSummary(report,cite)}`;
+  </article>${recipientSummary(report,cite)}${group}`;
 }
 
 function deckNames(report,cite,covered=[],studied=[]){
