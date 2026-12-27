@@ -297,8 +297,15 @@ async def write(client, docs, progress):
             drafts.update(draft)
         progress("Сверяю выводы с первоисточниками")
         if drafts:
-            checked = await safe(judge, client, {**approved, **drafts}, pool)
-            approved = checked
+            from . import report_schedule
+
+            if report_schedule.unified():
+                # Already sourced sections still participate in the final conflict check.
+                changed = {k: v for k, v in drafts.items() if k not in approved}
+                if changed:
+                    approved.update(await safe(judge, client, changed, pool))
+            else:
+                approved = await safe(judge, client, {**approved, **drafts}, pool)
         pending = [k for k in RULES["topics"] if k not in approved]
         if not pending:
             break
@@ -548,7 +555,9 @@ async def evaluate(client, docs, check, report, path, progress):
     if report.get("intelligence"):
         data["eis_summary"] = eis_summary.summarize(report["intelligence"], report.get("date"))
     metrics = await asyncio.to_thread(underwriting_math.calculate, docs, path, check or {})
-    sections = await write(client, docs, progress)
+    from . import report_schedule
+
+    sections = await report_schedule.document_findings(client, docs, progress)
     if not sections:
         return None
     draft = await finish(client, sections, metrics, check, data, progress, docs)

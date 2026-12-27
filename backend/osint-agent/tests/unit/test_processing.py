@@ -154,8 +154,17 @@ async def test_deck_file_secrets_are_private(environment, monkeypatch, tmp_path,
     assert pitchdeck.v.credentials() == keys
     async with opened() as (client, jobs):
         response = await client.get(BASE + "/projects/settings", headers=AUTH)
+        assert response.json()["providers"] == {
+            "CHECKO": True, "EXA": True, "TAVILY": True, "YANDEX": False,
+        }
+        yandex = {k: uuid4().hex for k in ("YANDEX_API_KEY", "YANDEX_FOLDER_ID")}
+        for key_name, secret in yandex.items():
+            secret_path = tmp_path / key_name
+            secret_path.write_text(secret)
+            monkeypatch.setenv("MMA_DECK_" + key_name + "_FILE", str(secret_path))
+        response = await client.get(BASE + "/projects/settings", headers=AUTH)
         assert all(response.json()["providers"].values())
-        assert not any(key in response.text + caplog.text for key in keys.values())
+        assert not any(key in response.text + caplog.text for key in (keys | yandex).values())
     path.write_text(keys[name] + "\nextra")
     with pytest.raises(ValueError) as err:
         processing.create_app()

@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from ..research import deep, industry
+from ..research import deep, industry, search_routes
 from ..research import industry_reader as reader
 from . import discovery, eis_market, verification
 
@@ -122,7 +122,10 @@ def safe(raw):
 
 async def collect(groups):
     keys = verification.credentials()
-    langs = [lang for lang, name in (("ru", "TAVILY_API_KEY"), ("en", "EXA_API_KEY")) if keys[name]]
+    options = (("ru", "TAVILY_API_KEY"), ("en", "EXA_API_KEY"))
+    langs = [lang for lang, name in options if keys.get(name)]
+    if search_routes.mode() != "auto" and search_routes.web(keys):
+        langs = ["ru", "en"]
     gate = asyncio.Semaphore(3)
     async with httpx.AsyncClient(
         proxy=verification.search_proxy(), trust_env=False, timeout=14
@@ -454,7 +457,10 @@ def unverified_sources(group, pages):
 
 async def analyze(intel, model, progress, groups, web, docs):
     result = dict(total=len(groups), items=[], queries=0, failures=0, complete=True, read=0)
-    for n, g in enumerate(groups[:LIMIT], 1):
+    from . import review_parallel
+
+    async def identify(pair):
+        n, g = pair
         progress(
             f"Проверяю производителей по обозначениям из ЕИС · {n} из {min(LIMIT, len(groups))}"
         )
@@ -471,7 +477,9 @@ async def analyze(intel, model, progress, groups, web, docs):
         if not row["makers"] and not row["catalogues"]:
             row["unverified"] = unverified_sources(g, candidates)
         row["sources"] = len(candidates)
-        result["items"].append(row)
+        return row
+
+    result["items"] = await review_parallel.independent(enumerate(groups[:LIMIT], 1), identify)
     result["complete"] &= result["failures"] == 0 and len(groups) <= LIMIT
     return result
 

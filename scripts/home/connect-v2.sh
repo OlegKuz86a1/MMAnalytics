@@ -7,7 +7,13 @@ if ! systemctl --user is-active --quiet mma2-home-access.service; then
     --property=Restart=on-failure --property=RestartSec=10 \
     /usr/bin/ssh -N -o StrictHostKeyChecking=yes -o BatchMode=yes \
     -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
-    -L 127.0.0.1:15176:127.0.0.1:15176 "$MMA_MODEL_SSH"
+    -L 127.0.0.1:15176:127.0.0.1:15176 "$MMA_APP_SSH"
+fi
+# Only hosts explicitly enrolled in the private relay start it alongside the tunnel.
+root=$(cd "$(dirname "$0")/../.." && pwd)
+if [[ -f "$root/runtime/giga/relay-key.path" ]]; then
+  MMA_GIGACHAT_KEY_FILE=$(cat "$root/runtime/giga/relay-key.path") \
+    bash "$root/scripts/home/start-gigachat.sh" || echo 'Нет связи с GigaChat. Доступна локальная модель.' >&2
 fi
 for i in {1..15};do
   if curl --noproxy '*' -sf --max-time 2 http://127.0.0.1:15176/health |grep -q osint-agent;then

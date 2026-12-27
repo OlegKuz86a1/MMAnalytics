@@ -1,0 +1,35 @@
+/* Hallmark · theme: custom · shape: app screen · genre: modern-minimal · material: words · nav: index · signature: linked amounts · surface: absolute */
+/* Hallmark · pre-emit critique: P5 H5 E4 S5 R5 V4 · weakest: long source names. */
+.fc,.fc :is(p,div,span,details,a){min-width:0;overflow-wrap:anywhere}
+.fc :is(a:not(.btn),summary){text-underline-offset:.2em}
+.fc a:not(.btn){color:inherit;text-decoration:underline}
+.fc .spread{flex-wrap:wrap;gap:var(--space-sm)}
+.fc-summary{font-weight:650;margin-top:var(--space-md)}
+.fc .fc-issue,.fc-detail{margin-top:var(--space-sm);padding-block:var(--space-sm);border-top:1px solid var(--color-rule)}
+.fc .fc-cell{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,2.4fr);gap:var(--space-sm);padding-block:var(--space-sm);font-size:var(--text-sm)}
+.fc strong{font-variant-numeric:tabular-nums}
+.fc small{display:block;color:var(--ink-2);font-size:var(--text-sm)}
+.fc details>p{margin-top:var(--space-sm)}
+.fc summary{cursor:pointer}
+.fc :focus-visible{outline:2px solid var(--color-ink);outline-offset:3px}
+@media(max-width:42rem){.fc .fc-cell{grid-template-columns:minmax(0,1fr)}}
+.fc-audit :is(h3,h4,p,details,small){margin-block:var(--space-sm)}
+.fc-audit :is(article,details){border-top:1px solid var(--color-rule);padding-top:var(--space-sm)}
+.fc-audit article p{max-width:72ch}
+.fc-audit h3{margin-top:var(--space-lg)}
+.fc-audit h4{font-size:inherit;font-weight:650}
+.fc-audit .fc-numbers{font-variant-numeric:tabular-nums;font-weight:650}
+.fc-audit details details{padding-left:var(--space-md)}
+.fc-audit [role=status]:empty{display:none}
+.fc-audit .fc-numbers{display:flex;flex-wrap:wrap;gap:var(--space-sm) var(--space-lg);margin-block:var(--space-md)}
+.fc-audit .fc-question{display:block;font-size:var(--text-sm);color:var(--ink-2)}
+.fc-review{min-width:0}
+.fc-ledger{overflow-x:auto;margin-block:var(--space-md);max-width:100%}
+.fc-ledger table{width:100%;border-collapse:collapse;font-size:var(--text-sm);font-variant-numeric:tabular-nums}
+.fc-ledger caption{text-align:left;font-weight:650;margin-bottom:var(--space-sm)}
+.fc-ledger :is(td,th){border-bottom:1px solid var(--color-rule);text-align:right;padding:var(--space-sm);white-space:normal;overflow-wrap:normal;vertical-align:top}
+.fc-ledger tbody td{white-space:nowrap}
+.fc-ledger th:first-child{text-align:left;padding-left:0;min-width:8rem}
+.fc-ledger td:has(a){white-space:normal;min-width:9rem}
+.fc-ledger a{white-space:nowrap}
+.fc-review>p{max-width:72ch}

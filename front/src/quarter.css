@@ -1,0 +1,30 @@
+/* Hallmark · theme: custom · shape: app screen · genre: modern-minimal · material: words · nav: index · signature: comparison rows · surface: absolute */
+.qr fieldset{margin:0;padding:0;min-width:0;border:0}
+.qr legend{font-weight:650;margin-bottom:var(--space-xs)}
+.qr :is(input[type=checkbox],input[type=radio]){width:1em;height:1em;flex:none;margin:0;accent-color:var(--color-ink)}
+.qr-top,.qr-totals{display:grid;grid-template-columns:1fr 7rem 7rem;gap:var(--space-md)}
+.qr-modes{display:flex;flex-wrap:wrap;gap:var(--space-sm)}
+.qr :is(.qr-modes label,.qr-file label,.qr-field label){display:flex;align-items:center;gap:var(--space-sm);cursor:pointer}
+.qr-file,.qr-option{display:flex;align-items:baseline;gap:var(--space-md);justify-content:space-between;padding-block:var(--space-xs)}
+.qr-file a{font-size:var(--text-sm)}
+.qr-drop{padding:var(--space-md);background:var(--tint);border-radius:var(--r-sm);text-align:center}
+.qr-drop span,.qr summary,.qr .qr-manual,.qr details p{font-size:var(--text-sm);color:var(--ink-2)}
+.qr details p,.qr details [data-format]{padding-block:var(--space-xs)}
+.qr .qr-option details{width:58%}
+.qr .qr-option details p{font-variant-numeric:tabular-nums;background:var(--tint);padding:var(--space-sm)}
+.qr .qr-field+.qr-field{border-top:1px solid var(--color-rule)}
+.qr .qr-manual{margin-top:var(--space-xs)}
+.qr-totals{grid-template-columns:repeat(3,minmax(0,1fr));padding-block:var(--space-md);font-variant-numeric:tabular-nums;border-block:1px solid var(--color-rule)}
+.qr-totals strong,.qr .sub{display:block}
+.qr-totals strong{font-size:var(--text-md)}
+.qr [hidden]{display:none}
+@media(max-width:42rem){
+ .qr-top{grid-template-columns:1fr 1fr}
+ .qr-top label:first-child{grid-column:1/-1}
+ .qr-option,.qr-totals{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-xs)}
+ .qr .qr-option details{width:100%}
+ .qr-totals div{display:flex;gap:var(--space-xs);justify-content:space-between;flex-wrap:wrap}
+}
+.qr label>p{font-weight:var(--body-weight);white-space:pre-wrap}
+.qr .qr-option label{flex-wrap:wrap}
+.qr [data-conflict]:empty,.qr [data-preview]:empty{display:none}

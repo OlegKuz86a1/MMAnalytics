@@ -184,7 +184,7 @@ def check_limits(docs):
         )
 
 
-def prepare(existing, files):
+def prepare(existing, files, *, allow_image_only=False):
     docs = list(existing)
     with tempfile.TemporaryDirectory() as temp:
         for name, content in files:
@@ -204,7 +204,7 @@ def prepare(existing, files):
                     raw = (
                         read_office(path) if path.suffix in (".xlsx", ".docx") else read_deck(path)
                     )
-                if not any(r.text.strip() for r in raw):
+                if not allow_image_only and not any(r.text.strip() for r in raw):
                     raise DeckReadError(
                         "Нет читаемого текста. Проверьте скан или сохранённые значения таблиц."
                     )

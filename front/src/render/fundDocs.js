@@ -1,12 +1,14 @@
+import {selectedFund,currentTitle} from '../api/fundScope.js';
 import {projectBase, projectRequest} from '../api/documents.js';
+import {attachSources,sourcePicker,selectionError} from './sourceUpload.js';
 import {stages} from './deals.js';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const office=kind=>kind==='presentation'?'PowerPoint':'Word';
+const item=(file,origin,label)=>`<label><input type="checkbox" name="${origin}" value="${esc(file.id||file.sha)}">
+    <span>${esc(file.name)}<span class="sub">${esc(label)}</span></span></label>`;
 export function fundIndex(forms,deal,originals=[],kind='summary'){
   const option=([key,meta])=>`<option value="${esc(key)}" ${key===kind?'selected':''}>${esc(meta.title)} · ${office(key)}</option>`;
-  const item=(file,origin,label)=>`<label><input type="checkbox" name="${origin}" value="${esc(file.id||file.sha)}">
-    <span>${esc(file.name)}<span class="sub">${esc(label)}</span></span></label>`;
   const sources=[
     ...deal.files.map(f=>item(f,'files',stages[f.stage]+' · версия '+f.version)),
     ...originals.map(f=>item(f,'originals','Из анализа проекта'))
@@ -17,15 +19,15 @@ export function fundIndex(forms,deal,originals=[],kind='summary'){
       <label>Название документа<input name="title" maxlength="160" required value="${esc((forms[kind].title+' · '+deal.name).slice(0,160))}"></label>
       <label>Шаблон документа<select name="kind">${Object.entries(forms).map(option).join('')}</select></label>
       <section class="fd-part"><h2>Исходные документы</h2>
-      ${sources.length?`<div class="fd-sections">${sources.join('')}</div>
-      <p class="muted">Выберите до шести файлов общим размером до 60 МБ. Модель подберёт выдержки из отмеченных документов.</p>`:
-      `<p><a href="#room/${deal.id}">Добавьте файлы в сделку</a> или заполните форму вручную.</p>`}</section>
-      <div class="cluster">${sources.length?'<button class="btn primary" type="submit">Подготовить черновик</button>':''}
+      ${sourcePicker(stages[deal.stage]||'Текущий этап')}
+      <div class="fd-sections" data-sources>${sources.join('')}</div>
+      <p class="muted">Отметьте до шести файлов общим размером до 60 МБ. Для черновика используем только отмеченные документы.</p></section>
+      <div class="cluster"><button class="btn primary" type="submit" ${sources.length?'':'disabled'}>Подготовить черновик</button>
       <button class="btn" type="button" data-manual>Заполнить вручную</button></div><p role="status"></p>
     </form><div data-editor></div>`;
 }
 
-const storageKey=key=>'mma.documents.template.1.'+key;
+const storageKey=key=>'mma.documents.template.1.'+(selectedFund?selectedFund+'.':'')+key;
 export function template(raw){
   const data=JSON.parse(raw||'{}');
   const fund=String(data?.fund||'').trim();
@@ -35,7 +37,10 @@ export function template(raw){
   return {fund,extra};
 }
 function load(key){
-  try{return template(localStorage.getItem(storageKey(key)));}
+  try{
+    const data=template(localStorage.getItem(storageKey(key)));
+    return selectedFund?{...data,fund:currentTitle()}:data;
+  }
   catch{return template(null);}
 }
 
@@ -48,7 +53,7 @@ function settings(page,forms,key,id){
     <p class="muted">Для каждого документа задайте название фонда и дополнительные разделы. Настройки сохраняются в этом браузере. Тексты документов в шаблон не входят.</p>
     <form class="fd-form">
       <label>Документ<select name="kind">${Object.entries(forms).map(([k,f])=>`<option value="${k}" ${k===kind?'selected':''}>${esc(f.title)}</option>`).join('')}</select></label>
-      <label>Название фонда<input maxlength="160" name="fund" value="${esc(base.fund)}"></label>
+      <label>Название фонда<input maxlength="160" name="fund" value="${esc(base.fund)}" ${selectedFund?'readonly':''}></label>
       <div><h2>Постоянные разделы</h2><p class="muted">${esc([...(kind==='lp'?['Показатели компаний']:[]),...Object.values(forms[kind].fields)].join(', '))}.</p></div>
       <label>Дополнительные разделы<textarea name="extra" rows="4" maxlength="1610">${esc(base.extra.join('\n'))}</textarea>
         <span class="sub">До 10 заголовков, каждый с новой строки. Порядок сохранится при выгрузке.</span></label>
@@ -149,7 +154,7 @@ function editor(kind,meta,base,rows,id,unavailable){
   return `<h2>Проверка черновика</h2>
     <p class="muted">${esc(meta.description)} Сверьте выдержки и заполните обязательные поля со звёздочкой.</p>
     <form class="fd-form">
-      <div class="fd-pair"><label>Фонд<input name="fund" maxlength="160" value="${esc(base.fund)}"></label>
+      <div class="fd-pair"><label>Фонд<input name="fund" maxlength="160" value="${esc(base.fund)}" ${selectedFund?'readonly':''}></label>
         ${quarter?'':`<label>${date}${meta.meeting||issued?' *':''}<input name="period" type="${issued?'text':'date'}" maxlength="80" ${meta.meeting||issued?'required':''}></label>`}
       </div>
       ${quarter?portfolio(rows,id,unavailable):''}
@@ -210,6 +215,18 @@ function offerRoom(slot,file,deal){
 
 export async function openPreparation(page,deal,tab){
   page.classList.add('fund-docs');
+  if(deal.document_preparation && tab.startsWith('prepare-meetings')){
+    const {openCommittee}=await import('./committee.js');
+    return openCommittee(page,deal,tab);
+  }
+  if(deal.document_preparation && tab.startsWith('prepare-forms')){
+    const {openForms}=await import('./sampleForms.js');
+    return openForms(page,deal,tab);
+  }
+  if(deal.document_preparation && (tab==='prepare'||tab.startsWith('prepare-quarter-'))){
+    const {openQuarter}=await import('./quarter.js');
+    return openQuarter(page,deal,tab);
+  }
   const forms=await projectRequest('','/fund/forms');
   const [,key]=tab.split('-');
   if(tab.startsWith('templates'))return settings(page,forms,key,deal.id);
@@ -220,7 +237,17 @@ export async function openPreparation(page,deal,tab){
   }
   page.innerHTML=fundIndex(forms,deal,files,Object.hasOwn(forms,key)?key:'summary');
   const form=page.querySelector('[data-select]'),slot=page.querySelector('[data-editor]');
-  const status=form.querySelector('[role=status]'),title=form.elements.namedItem('title');
+  const status=form.querySelector('[role=status]:not([data-upload-status])'),title=form.elements.namedItem('title');
+  const chosen=()=>[...form.querySelectorAll('input[type=checkbox]:checked')].map(el=>
+    (el.name==='originals'?files:deal.files).find(f=>(f.id||f.sha)===el.value)||{});
+  const uploading=attachSources(form,deal,chosen,f=>{
+    const list=form.querySelector('[data-sources]');
+    list.insertAdjacentHTML('afterbegin',item(f,'files',stages[f.stage]+' · версия '+f.version));
+    list.firstElementChild.querySelector('input').checked=true;
+    form.querySelector('button[type=submit]').disabled=false;
+    slot.replaceChildren();
+    status.textContent='';
+  });
   status.textContent=notice;
   let custom=false;
   title.oninput=()=>{custom=true};
@@ -228,15 +255,17 @@ export async function openPreparation(page,deal,tab){
     if(!custom)title.value=(forms[form.elements.kind.value].title+' · '+deal.name).slice(0,160);
   };
   form.oninput=e=>{
+    if(e.target.type==='file')return;
     if(e.target!==title){slot.replaceChildren();status.textContent=''}
     else slot.querySelector('form')?.dispatchEvent(new Event('input'));
   };
   async function prepare(manual){
-    if(form.inert||!form.reportValidity()||!title.value.trim())return;
+    if(uploading()||form.inert||!form.reportValidity()||!title.value.trim())return;
     const data=new FormData(form),kind=data.get('kind');
     const body={kind,files:data.getAll('files'),originals:data.getAll('originals')};
     const count=body.files.length+body.originals.length;
     if(!manual&&(!count||count>6)){status.textContent='Отметьте от одного до шести документов.';return}
+    if(!manual&&selectionError([],chosen())){status.textContent=selectionError([],chosen());return}
     form.inert=true;
     status.textContent='Подбираю выдержки для разделов документа…';
     slot.replaceChildren();

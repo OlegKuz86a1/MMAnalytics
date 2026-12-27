@@ -36,9 +36,13 @@ class Superseded(RuntimeError):  # noqa: N818 - public worker cancellation signa
 class Journal:
     def __init__(self, folder, version, revision, model):
         self.path = folder / DB
-        self.scope = digest(
-            [folder.name, revision, model, POLICY, os.getenv("MMA_QWEN_REVISION", "")]
-        )
+        from ..research import search_routes
+
+        binding = [folder.name, revision, model, POLICY, os.getenv("MMA_QWEN_REVISION", "")]
+        provider = search_routes.selected(folder) or search_routes.mode()
+        if provider != "auto":
+            binding.append(provider)
+        self.scope = digest(binding)
         self.key = digest([folder.name, version, self.scope])
         self.reused = 0
         self.token = uuid4().hex

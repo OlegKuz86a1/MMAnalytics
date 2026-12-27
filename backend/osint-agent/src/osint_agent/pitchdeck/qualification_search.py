@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from ..research import search_routes
 from . import depth_peers as dp
 from . import depth_search as ds
 from . import discovery as d
@@ -143,7 +144,7 @@ async def index(profile, actors, issuers, offers):
 
 async def fetch(queries, step, profile):
     keys = d.v.credentials()
-    if not queries or not any(keys.get(k) for k in ("EXA_API_KEY", "TAVILY_API_KEY")):
+    if not queries or not search_routes.web(keys):
         return {}
 
     async def run():

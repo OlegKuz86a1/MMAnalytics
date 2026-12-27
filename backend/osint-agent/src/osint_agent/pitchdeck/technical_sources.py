@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from ..research import deep, industry
+from ..research import deep, industry, search_routes
 from ..research import industry_reader as reader
 from ..research.memo_sources import source_url
 from . import verification
@@ -33,7 +33,7 @@ def permitted(raw, host):
 
 async def search(host, category, topic):
     keys = verification.credentials()
-    if not keys["EXA_API_KEY"] and not keys["TAVILY_API_KEY"]:
+    if not search_routes.web(keys):
         return []
     term = category if re.fullmatch(r"[а-яёa-z -]{2,68}", category, re.I) else ""
     if not term and re.fullmatch(r"[а-яёa-z -]{2,68}", topic, re.I):
@@ -46,7 +46,7 @@ async def search(host, category, topic):
         proxy=verification.search_proxy(), trust_env=False, timeout=12
     ) as client:
         jobs = []
-        if keys["TAVILY_API_KEY"]:
+        if keys.get("TAVILY_API_KEY") or search_routes.mode() != "auto":
             jobs.append(deep.fetch(client, keys, "ru", q))
             if term:
                 jobs.append(
@@ -58,7 +58,7 @@ async def search(host, category, topic):
                         "filetype:pdf",
                     )
                 )
-        if keys["EXA_API_KEY"]:
+        if keys.get("EXA_API_KEY") and search_routes.mode() == "auto":
             jobs.append(deep.fetch(client, keys, "en", q))
         return [
             r for r in await asyncio.gather(*jobs, return_exceptions=True) if isinstance(r, dict)

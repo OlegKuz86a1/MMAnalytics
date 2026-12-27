@@ -17,6 +17,24 @@ class SearchSession:
         self.probes = {}
         self.blocked = {}
         self.counts = Counter()
+        self.pages = OrderedDict()
+
+    async def read_page(self, url, domain, fetch):
+        """Share successful parses only inside this project, preserving the domain restriction."""
+        identity = ("page", url, domain)
+        async with self.locks.setdefault(identity, asyncio.Lock()):
+            if identity in self.pages:
+                self.counts["page_reuse"] += 1
+                self.pages.move_to_end(identity)
+                return deepcopy(self.pages[identity])
+            page = await fetch()
+            self.counts["downloads"] += 1
+            if (page.get("status") == "read" and page.get("pages")
+                    and sum(map(len, page["pages"])) <= 640_000):
+                self.pages[identity] = deepcopy(page)
+                if len(self.pages) > 24:
+                    self.pages.popitem(last=False)
+            return page
 
     async def lookup(self, provider, key, text, search):
         # Never put credentials, search terms or result bodies in metrics.

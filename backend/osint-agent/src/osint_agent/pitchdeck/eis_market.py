@@ -55,6 +55,23 @@ CHECK = """Проверь вывод крайне строго. Для кажд�
 
 
 def context(rec, intel):
+    from . import report_schedule
+
+    if report_schedule.stable() and (rec.get("result") or {}).get("slides"):
+        # A vendor comparison or a generated summary must not change the purchase query.
+        pages = discovery.local_text(rec)
+        anchor = str((intel.get("anchor") or {}).get("part", ""))
+        tokens = stems(intel["topic"])
+        def relevance(page):
+            terms = words(pages[page])
+            hits = sum(any(w.startswith(t) for w in terms) for t in tokens)
+            return (page != anchor, -hits, int(page))
+        if pages:
+            selected = sorted(pages, key=relevance)[:3]
+            return "\nПроект:\n" + json.dumps(
+                dict(topic=intel["topic"], description=[pages[k][:450] for k in selected]),
+                ensure_ascii=False,
+            ) + "\n"
     subject = diligence.subject(rec, intel)
     if isinstance(subject, dict):
         subject = list(subject.values())[:3]
@@ -66,7 +83,17 @@ def context(rec, intel):
 
 
 async def ask(model, prompt, schema):
+    from . import report_schedule
+    from .llm import LocalTextClient
+
     try:
+        if (
+            report_schedule.overlap_sources() and isinstance(model, LocalTextClient)
+            and isinstance(getattr(model, "_slots", None), asyncio.Semaphore)
+        ):
+            return await model.chat_json(
+                prompt, schema=schema, max_tokens=650, execution_timeout=40
+            )
         return await asyncio.wait_for(model.chat_json(prompt, schema=schema, max_tokens=650), 40)
     except (LocalLLMError, ValueError, RuntimeError, asyncio.TimeoutError):
         return {}
@@ -93,7 +120,7 @@ def expand(db, phrases):
     # Repeated, uncommon product nouns recover short labels used in line items.
     nouns = Counter()
     for phrase in phrases:
-        for word in set(words(phrase)):
+        for word in sorted(set(words(phrase))):
             if len(word) < 6:
                 continue
             parse = _vocab().parse(word)[0]
@@ -142,7 +169,67 @@ def matches(line, groups):
     return False
 
 
-def lookup(path, phrases, today):
+def recurring_terms(rec, phrases):
+    """Use only model-selected product terms present on multiple distinct source slides."""
+    pages = set(discovery.local_text(rec).values())
+    if len(pages) < 2:
+        return []
+    weights = {}
+    for phrase in phrases:
+        group = tuple(sorted(stems(phrase)))
+        if not group or len(group) == 1 and not phrase.isupper():
+            continue
+        count = sum(matches(page, [group]) for page in pages)
+        if count >= 2:
+            weights[group] = count
+    return sorted(weights, key=lambda g: (-weights[g], -len(g), g))[:2]
+
+
+def match_query(groups):
+    return " OR ".join(
+        "(" + " AND ".join('"' + s + '"' + ("*" if len(s) > 3 else "") for s in g) + ")"
+        for g in groups
+    )
+
+
+def prioritize_recurring(leads, primary):
+    """Reserve at most half the review budget for literal matches. Never clone a contract."""
+    by_reg = {row["reg"]: row for row in leads}
+    accepted = []
+    for reg, line in primary.items():
+        row = by_reg.get(reg)
+        if row and row["explicit"]:
+            accepted.append(dict(row, lines=list(dict.fromkeys([line, *row["lines"]]))[:4]))
+            del by_reg[reg]
+        if len(accepted) == REVIEW_LIMIT // 2:
+            break
+    return (accepted + list(by_reg.values()))[:REVIEW_LIMIT]
+
+
+def review_key(row):
+    return row["subject"], tuple(row["lines"]), row["explicit"]
+
+
+def supplement_recurring(baseline, prioritized):
+    """Keep the original contracts and line order. Spend only unused unique review slots."""
+    accepted = list(baseline[:REVIEW_LIMIT])
+    seen = {row["reg"] for row in accepted}
+    questions = {review_key(row) for row in accepted}
+    for row in prioritized:
+        if len(accepted) >= REVIEW_LIMIT + REVIEW_LIMIT // 2:
+            break
+        if row["reg"] in seen:
+            continue
+        key = review_key(row)
+        if key not in questions and len(questions) >= REVIEW_LIMIT:
+            continue
+        seen.add(row["reg"])
+        questions.add(key)
+        accepted.append(row)
+    return accepted
+
+
+def lookup(path, phrases, today, *, recurring=()):
     if not path.is_file():
         raise ValueError("no index")
     groups = [stems(p) for p in phrases if stems(p)]
@@ -169,7 +256,7 @@ def lookup(path, phrases, today):
                 continue
             for (term,) in db.execute(
                 "SELECT term FROM words WHERE term LIKE ? AND length(term)<=? "
-                "ORDER BY doc DESC LIMIT 6",
+                "ORDER BY doc DESC, term LIMIT 6",
                 ("_%" + g[0] + "%", len(g[0]) + 7),
             ):
                 if 2 <= term.find(g[0]) <= 5 and term.isalpha():
@@ -180,10 +267,7 @@ def lookup(path, phrases, today):
                 phrases.insert(phrases.index(phrase) + 1, term)
         groups = [stems(p) for p in phrases]
         # Only letters go into MATCH. Prefixes cover Russian declensions.
-        query = " OR ".join(
-            "(" + " AND ".join('"' + s + '"' + ("*" if len(s) > 3 else "") for s in g) + ")"
-            for g in groups
-        )
+        query = match_query(groups)
         counts = db.execute(
             """SELECT substr(signed,1,4),json_extract(data,'$.region'),count(*)
             FROM contracts WHERE excluded=0 AND signed BETWEEN ? AND ?
@@ -215,18 +299,46 @@ def lookup(path, phrases, today):
             as_of=today.isoformat(),
             phrases=phrases,
         )
-        ranked = db.execute(
-            """SELECT data FROM terms JOIN contracts ON terms.rowid=contracts.id
+        sql = """SELECT data FROM terms JOIN contracts ON terms.rowid=contracts.id
             WHERE terms MATCH ? AND excluded=0 AND signed BETWEEN ? AND ?
-            ORDER BY bm25(terms,6,2,1),signed DESC,reg LIMIT 501""",
-            (query, after, today.isoformat()),
-        ).fetchall()
+            ORDER BY bm25(terms,6,2,1),signed DESC,reg LIMIT ?"""
+        ranked = db.execute(sql, (query, after, today.isoformat(), 501)).fetchall()
+        capped = len(ranked) > 500
+        ranked = ranked[:500]
+        original = set(ranked) if recurring else set()
+        primary = {}
+        extra_rows = []
+        # The same read transaction sees an identical state of the signed contracts.
+        # Rank a separate result set for each recurring term. Additional synonyms
+        # can otherwise displace every result of a narrow product search.
+        for group in recurring:
+            rows = db.execute(sql, (match_query([group]), after, today.isoformat(), 96))
+            queue = []
+            for (raw,) in rows:
+                row = json.loads(raw)
+                for line in (row["subject"], *row["positions"]):
+                    if line and matches(line, [group]):
+                        queue.append((row["reg"], line, raw))
+                        break
+            extra_rows.append(queue)
+        if extra_rows:
+            from itertools import zip_longest
+
+            for batch in zip_longest(*extra_rows):
+                for entry in batch:
+                    if entry:
+                        reg, line, raw = entry
+                        primary.setdefault(reg, line)
+            ranked = list(dict.fromkeys(ranked + [
+                (raw,) for queue in extra_rows for _, _, raw in queue
+            ]))
 
     def rank(line):
         return next(i for i, g in enumerate(groups) if matches(line, [g]))
 
     leads = []
-    for (raw,) in ranked[:500]:
+    baseline = []
+    for (raw,) in ranked:
         row = json.loads(raw)
         subject = row.pop("subject")
         positions = row.pop("positions")
@@ -245,6 +357,8 @@ def lookup(path, phrases, today):
         )
         if row["lines"]:
             leads.append(row)
+            if (raw,) in original:
+                baseline.append(row)
     # Give every matched term a first pass before reviewing dozens of similar orders.
     seen = Counter()
     annual_seen = Counter()
@@ -259,7 +373,17 @@ def lookup(path, phrases, today):
         return (0, annual_seen[key], i, seen[i])
 
     leads.sort(key=priority)
-    scope.update(hits=len(leads), capped=len(ranked) > 500)
+    scope.update(hits=len(leads), capped=capped)
+    if recurring:
+        scope["recurring_terms"] = len(recurring)
+        # Reconstruct the ordinary ranking without letting extra rows shift yearly quotas.
+        seen.clear()
+        annual_seen.clear()
+        baseline.sort(key=priority)
+        extra = prioritize_recurring(leads, primary)
+        selected = supplement_recurring(baseline, (x for x in extra if x["reg"] in primary))
+        scope["review_size"] = len(selected)
+        return scope, selected
     return scope, leads[:REVIEW_LIMIT]
 
 
@@ -276,7 +400,109 @@ def keyed(answer, size):
     }
 
 
+async def review_batches(jobs, worker):
+    """Preserve contract order and keep the original sequential path for other profiles."""
+    from . import report_schedule, review_parallel
+
+    if report_schedule.overlap_sources() and report_schedule.slots() > 1:
+        return await review_parallel.ordered(jobs, worker)
+    return [await worker(job) for job in jobs]
+
+
+def windows(rows, limit, chars):
+    """Bound both context and answer size. Keep original IDs inside each batch."""
+    block, size = [], 0
+    for row in rows:
+        cost = len(json.dumps(row, ensure_ascii=False))
+        if block and (len(block) >= limit or size + cost > chars):
+            yield block
+            block, size = [], 0
+        block.append(row)
+        size += cost
+    if block:
+        yield block
+
+
+async def compact_review(model, description, leads):
+    """Judge one exact subject/position set once, independently verify each distinct pair."""
+    from . import report_schedule, review_parallel
+
+    width, size = (22, 18500) if report_schedule.ledger() else (14, 12500)
+    unique = {review_key(r): r for r in leads}
+    rule = AUDIT + (
+        "\nФормат ответа по каждому ключу договора — одна строка. "
+        "product:2 означает тот же товар и строку 2. related:1 означает смежный товар "
+        "и строку 1. При недостатке данных верни reject. Нумерация строк у каждого договора своя."
+    )
+
+    async def classify(batch):
+        values = {}
+        schema = {}
+        for i, key in enumerate(batch, 1):
+            subject, lines, explicit = key
+            values[str(i)] = [subject, dict(enumerate(lines, 1))]
+            labels = ("product", "related") if explicit else ("related",)
+            options = [f"{kind}:{j}" for kind in labels for j in range(1, len(lines) + 1)]
+            schema[str(i)] = dict(type="string", enum=["reject", *options])
+        raw = await ask(
+            model, rule + description + json.dumps(values, ensure_ascii=False),
+            discovery.fields(**schema),
+        )
+        return {
+            key: raw[str(i)] for i, key in enumerate(batch, 1)
+            if raw.get(str(i)) in schema[str(i)]["enum"]
+        }
+
+    classified = {}
+    for block in await review_parallel.ordered(windows(unique, width, size), classify):
+        classified.update(block)
+    pairs = {}
+    mapping = {}
+    for key, value in classified.items():
+        if value == "reject":
+            continue
+        kind, line = value.split(":")
+        pair = kind, key[0], key[1][int(line) - 1]
+        pairs[pair] = None
+        mapping[key] = pair
+
+    async def confirm(batch):
+        data = {str(i): [subject, quote] for i, (_, subject, quote) in enumerate(batch, 1)}
+        instruction = CHECK if batch[0][0] == "product" else NEAR
+        prompt = instruction + "\nВерни по каждому ключу только true или false.\n"
+        schema = discovery.fields(**dict.fromkeys(data, {"type": "boolean"}))
+        raw = await ask(model, prompt + description + json.dumps(data, ensure_ascii=False), schema)
+        return {
+            key: raw[str(i)] for i, key in enumerate(batch, 1)
+            if type(raw.get(str(i))) is bool
+        }
+
+    jobs = [
+        batch for kind in ("product", "related")
+        for batch in windows((p for p in pairs if p[0] == kind), width, size)
+    ]
+    votes = {}
+    for block in await review_parallel.ordered(jobs, confirm):
+        votes.update(block)
+    accepted = []
+    checked = 0
+    for row in leads:
+        key = review_key(row)
+        if classified.get(key) == "reject":
+            checked += 1
+        elif (pair := mapping.get(key)) in votes:
+            checked += 1
+            if votes[pair]:
+                item = {k: v for k, v in row.items() if k not in ("lines", "explicit")}
+                accepted.append(dict(item, kind=pair[0], quote=pair[2]))
+    return checked, sorted(accepted, key=lambda r: r["date"], reverse=True)
+
+
 async def review(model, description, leads):
+    from . import report_schedule
+
+    if report_schedule.stable():
+        return await compact_review(model, description, leads)
     selected = []
     checked = 0
     schema = discovery.rows(
@@ -284,7 +510,9 @@ async def review(model, description, leads):
         kind={"type": "string", "enum": ["product", "related", "reject"]},
         evidence=discovery.INT,
     )
-    for start in range(0, len(leads), 8):
+    from . import review_parallel
+
+    async def examine(start):
         batch = leads[start : start + 8]
         offers = {
             i: dict(subject=r["subject"][:400], lines=dict(enumerate(r["lines"], 1)))
@@ -294,6 +522,9 @@ async def review(model, description, leads):
             await ask(model, AUDIT + description + json.dumps(offers, ensure_ascii=False), schema),
             len(batch),
         )
+        return batch, found
+
+    for batch, found in await review_parallel.ordered(range(0, len(leads), 8), examine):
         for i, v in found.items():
             n = v.get("evidence")
             item = batch[i - 1]
@@ -313,16 +544,21 @@ async def review(model, description, leads):
                 continue
             selected.append(r)
     accepted = []
+    jobs = []
     for kind, prompt in [("product", CHECK), ("related", NEAR)]:
         candidates = [r for r in selected if r["kind"] == kind]
-        for start in range(0, len(candidates), 8):
-            batch = candidates[start : start + 8]
-            pairs = {i: [r["subject"][:450], r["quote"]] for i, r in enumerate(batch, 1)}
-            schema = discovery.rows(id=discovery.INT, confirmed={"type": "boolean"})
-            request = prompt + description + "\nДоговоры:\n" + json.dumps(pairs, ensure_ascii=False)
-            votes = keyed(await ask(model, request, schema), len(batch))
-            checked -= len(batch) - len(votes)
-            accepted.extend(batch[i - 1] for i, v in votes.items() if v.get("confirmed") is True)
+        jobs.extend((prompt, candidates[i:i + 8]) for i in range(0, len(candidates), 8))
+
+    async def confirm(job):
+        prompt, batch = job
+        pairs = {i: [r["subject"][:450], r["quote"]] for i, r in enumerate(batch, 1)}
+        output = discovery.rows(id=discovery.INT, confirmed={"type": "boolean"})
+        request = prompt + description + "\nДоговоры:\n" + json.dumps(pairs, ensure_ascii=False)
+        return batch, keyed(await ask(model, request, output), len(batch))
+
+    for batch, votes in await review_batches(jobs, confirm):
+        checked -= len(batch) - len(votes)
+        accepted.extend(batch[i - 1] for i, v in votes.items() if v.get("confirmed") is True)
     return checked, sorted(accepted, key=lambda r: r["date"], reverse=True)
 
 
@@ -404,7 +640,7 @@ def summary(scope, checked, accepted, own, procurement):
         note = "В проверенной части реестра покупку продукта подтвердить не удалось."
     return dict(
         **scope,
-        incomplete=checked < min(scope.get("hits", 0), REVIEW_LIMIT),
+        incomplete=checked < scope.get("review_size", min(scope.get("hits", 0), REVIEW_LIMIT)),
         matched_terms=evidence_terms(scope, accepted),
         checked=checked,
         contracts=len(product),
@@ -418,22 +654,55 @@ def summary(scope, checked, accepted, own, procurement):
     )
 
 
-async def analyze(rec, intel, model, progress):
-    progress("Ищу контракты по назначению продукта и отрасли")
+async def prepare_search(rec, intel, model):
     description = context(rec, intel)
-    plan = await ask(
-        model,
-        PLAN + description,
-        discovery.fields(
-            phrases=dict(type="array", items=discovery.STRING),
-            industry=dict(type="array", items=discovery.STRING),
-            ambiguous={"type": "boolean"},
-        ),
+    from . import report_schedule
+    from .checkpoints import checkpoint
+
+    schema = discovery.fields(
+        phrases=dict(type="array", items=discovery.STRING),
+        industry=dict(type="array", items=discovery.STRING),
+        ambiguous={"type": "boolean"},
     )
+    async def prepare():
+        return await ask(model, PLAN + description, schema)
+
+    if report_schedule.stable():
+        plan = await checkpoint(
+            "eis.terms", [PLAN, description, schema], prepare, reusable=True,
+            usable=lambda x: bool(isinstance(x, dict) and terms(x.get("phrases"), "")),
+        )
+    else:
+        plan = await prepare()
     industry = terms(plan.get("industry"), "")
     phrases = terms(plan.get("phrases"), intel["topic"], plan.get("ambiguous"))
+    recurring = recurring_terms(rec, phrases) if report_schedule.stable() else []
     phrases = list(dict.fromkeys(phrases + industry))
-    return await evaluate(rec, intel, model, progress, phrases, industry)
+    catalog = await asyncio.to_thread(
+        lookup, eis_index.database().absolute(), phrases, date.today(),
+        **({"recurring": recurring} if recurring else {}),
+    )
+    return description, phrases, industry, catalog
+
+
+async def preselect(rec, intel, model):
+    # Only the plan and initial votes are independent of later registry and brief checks.
+    plan = await prepare_search(rec, intel, model)
+    selected = await review(model, plan[0], plan[3][1])
+    return (*plan, selected)
+
+
+async def analyze(rec, intel, model, progress, prepared=None):
+    progress("Ищу контракты по назначению продукта и отрасли")
+    description, phrases, industry, catalog, *votes = prepared or await prepare_search(
+        rec, intel, model
+    )
+    if votes and description != context(rec, intel):
+        return await analyze(rec, intel, model, progress)
+    return await evaluate(
+        rec, intel, model, progress, phrases, industry, catalog=catalog,
+        **({"selected": votes[0]} if votes else {}),
+    )
 
 
 FIT = """Среди закупок одной отрасли выдели те, где заказчик покупает ту же категорию продукта.
@@ -454,7 +723,46 @@ async def validate_kind(rec, model, description, rows):
         if isinstance(r, dict) and r.get("section") == "description" and r.get("text")
     ]
     product = [r for r in rows if r["kind"] == "product"]
-    for start in range(0, len(product), 8):
+
+    from . import report_schedule
+
+    if report_schedule.ledger():
+        # This final vote depends only on the exact line and a common product description.
+        # Contract dates, buyers and execution status stay attached to their own records.
+        distinct = {r["quote"]: dict(r) for r in product}
+        quotes = list(distinct)
+        for start in range(0, len(quotes), 14):
+            group = quotes[start:start + 14]
+            positions = {}
+            choices = {}
+            for i, quote in enumerate(group, 1):
+                key = str(i)
+                pieces = [q.strip() for q in re.split(r"[;\n]", quote) if len(q.strip()) >= 3]
+                positions[key] = dict(enumerate(pieces or [quote], 1))
+                choices[key] = dict(discovery.INT, enum=[0, *positions[key]])
+            payload = dict(profile=brief[:1], positions=positions)
+            rule = FIT.split("В поле evidence")[0] + (
+                "В каждой позиции выбери номер дословного фрагмента, подтверждающего "
+                "тип продукта. Если доказательств нет или есть сомнения, верни 0.\n"
+            )
+            schema = discovery.fields(**choices)
+            raw = await ask(model, rule + description + json.dumps(payload, ensure_ascii=False),
+                            schema)
+            for i, quote in enumerate(group, 1):
+                value = raw.get(str(i))
+                evidence = positions[str(i)].get(value) if type(value) is int else None
+                if not evidence or len(evidence) < 3 or evidence not in quote:
+                    distinct[quote]["kind"] = "related"
+                    if type(value) is not int or value != 0:
+                        distinct[quote]["kind_unverified"] = True
+        for row in product:
+            verified = distinct[row["quote"]]
+            row["kind"] = verified["kind"]
+            if verified.get("kind_unverified"):
+                row["kind_unverified"] = True
+        return
+
+    async def validate(start):
         batch = product[start : start + 8]
         payload = dict(profile=brief[:1], positions={n: r["quote"] for n, r in enumerate(batch, 1)})
         schema = discovery.rows(
@@ -479,16 +787,18 @@ async def validate_kind(rec, model, description, rows):
             ):
                 row["kind"] = "related"
 
+    await review_batches(range(0, len(product), 8), validate)
 
-async def evaluate(rec, intel, model, progress, phrases, industry):
+
+async def evaluate(rec, intel, model, progress, phrases, industry, *, catalog=None, selected=None):
     """Repeat an existing search on a fresh catalogue without changing its terminology."""
-    scope, leads = await asyncio.to_thread(
+    scope, leads = catalog or await asyncio.to_thread(
         lookup, eis_index.database().absolute(), phrases, date.today()
     )
     description = context(rec, intel)
     scope["industry"] = industry
     progress(f"Сверяю предмет закупки с продуктом · договоров для проверки {len(leads)}")
-    checked, rows = await review(model, description, leads)
+    checked, rows = selected if selected is not None else await review(model, description, leads)
     await validate_kind(rec, model, description, rows)
     own = ((rec.get("verification") or {}).get("profile") or {}).get("inn")
     market = summary(scope, checked, rows, own, intel.get("procurement") or {})
@@ -498,8 +808,9 @@ async def evaluate(rec, intel, model, progress, phrases, industry):
     return market
 
 
-async def enrich(rec, intel, model, progress, docs=None):
-    search = await discovery.limited(analyze, rec, intel, model, progress, seconds=300)
+async def enrich(rec, intel, model, progress, docs=None, *, prepared=None):
+    args = (prepared,) if prepared else ()
+    search = await discovery.limited(analyze, rec, intel, model, progress, *args, seconds=300)
     if search is None:
         search = dict(
             error="Поиск по отрасли не завершён. Проверьте базу ЕИС и доступность модели."

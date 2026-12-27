@@ -190,6 +190,17 @@ def parse(url, data, mime):
 
 
 async def read(url, domain=None):
+    from ..pitchdeck import report_schedule
+    from . import search_session
+
+    session = search_session.current()
+
+    if session and report_schedule.enabled():
+        return await session.read_page(url, domain, lambda: _read(url, domain))
+    return await _read(url, domain)
+
+
+async def _read(url, domain):
     try:
         args = await asyncio.wait_for(download(url, domain), timeout=13)
         return await asyncio.to_thread(parse, *args)

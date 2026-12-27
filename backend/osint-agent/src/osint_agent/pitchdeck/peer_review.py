@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from ..research import search_routes
 from . import discovery as d
 from . import underwriting as u
 from .checkpoints import checkpoint
@@ -62,7 +63,7 @@ async def retrieve(client, rec, profile, report=None):
     from . import named_peers
 
     keys = d.v.credentials()
-    if not profile or not (keys.get("EXA_API_KEY") or keys.get("TAVILY_API_KEY")):
+    if not profile or not search_routes.web(keys):
         return {}
     narrow = await checkpoint(
         "peers.focus",
@@ -107,7 +108,7 @@ async def retrieve(client, rec, profile, report=None):
     async with httpx.AsyncClient(proxy=d.v.search_proxy(), trust_env=False, timeout=14) as c:
 
         async def run(lang, q):
-            if not keys.get("EXA_API_KEY"):
+            if not search_routes.international(keys):
                 lang = "ru"
             async with gate:
                 page = await checkpoint(
@@ -498,7 +499,7 @@ async def extend(sites, profile, info, report):
                 )
             )
             lang = "ru_exa" if ru else "en"
-            if not keys.get("EXA_API_KEY"):
+            if not search_routes.international(keys):
                 lang = "ru"
             async with gate:
                 page = await checkpoint(

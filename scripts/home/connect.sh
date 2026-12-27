@@ -7,7 +7,7 @@ if ! systemctl --user is-active --quiet mma-home-access.service; then
     --property=Restart=on-failure --property=RestartSec=10 \
     /usr/bin/ssh -N -o StrictHostKeyChecking=yes -o BatchMode=yes \
     -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
-    -L 127.0.0.1:15175:127.0.0.1:15175 "$MMA_MODEL_SSH"
+    -L 127.0.0.1:15175:127.0.0.1:15175 "$MMA_APP_SSH"
 fi
 for i in {1..15};do
   if curl --noproxy '*' -sf --max-time 2 http://127.0.0.1:15175/health |grep -q osint-agent;then

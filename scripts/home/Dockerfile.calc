@@ -1,0 +1,7 @@
+FROM python:3.12-slim
+RUN apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libreoffice-calc-nogui python3-uno fonts-dejavu-core && apt-get clean
+RUN /usr/bin/python3 -I -c "import uno"
+USER 65534:65534
+ENV HOME=/tmp LANG=C.UTF-8 SAL_USE_VCLPLUGIN=svp
+WORKDIR /tmp
+ENTRYPOINT ["/usr/bin/python3","-I","/run.py"]

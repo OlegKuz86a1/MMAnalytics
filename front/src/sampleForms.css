@@ -1,0 +1,23 @@
+/* Hallmark · theme: custom · shape: app screen · genre: modern-minimal · material: words · nav: index · signature: field comparison · surface: absolute */
+/* Hallmark · pre-emit critique: P5 H5 E4 S5 R5 V4 · weakest: long source names. */
+.sf [hidden]{display:none}
+.sf .sub,.sf .sf-value{display:block;color:var(--ink-2);font-size:var(--text-sm)}
+.sf .sf-value{margin-top:var(--space-xs);white-space:pre-wrap;max-width:70ch;color:var(--color-ink);font-weight:var(--body-weight)}
+.sf summary{font-weight:650;cursor:pointer}
+.sf .sf-controls,.sf-scroll{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-sm);padding:var(--space-md);background:var(--tint)}
+.sf-scroll{max-height:22rem;overflow:auto}
+.sf input[type=checkbox]{width:1em;height:1em;accent-color:var(--color-ink)}
+.sf [data-files] .spread{padding-block:var(--space-sm);border-top:1px solid var(--color-rule)}
+.sf [data-files] label{flex:1}
+.sf textarea{min-height:6rem}
+.sf :is(input,textarea,select){max-width:100%;min-width:0}
+.sf [role=status]{overflow-wrap:anywhere}
+.sf :focus-visible{outline:2px solid var(--color-ink);outline-offset:3px}
+.sf .cluster{flex-wrap:wrap}
+.sf form,.sf details,.sf section{min-width:0}
+.sf [data-visual],.sf .sf-item{overflow-wrap:anywhere}
+.sf .sf-checkpair{margin-block:var(--space-md);padding-block:var(--space-sm);border-top:1px solid var(--color-rule)}
+.sf .sf-checkpair p,.sf .sf-checkpair label{display:block;margin-top:var(--space-xs)}
+.sf .sf-checkpair blockquote{color:var(--color-ink);margin:var(--space-xs) 0;padding:var(--space-sm);background:var(--tint);white-space:pre-wrap}
+.sf [data-group]{overflow-wrap:anywhere}
+.sf [data-group] label.sf-inline{display:flex;align-items:baseline;gap:var(--space-xs);font-weight:var(--body-weight)}.sf [data-group] .sf-inline input{flex:none;margin:0}

@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from ..research import deep, industry_reader, russian
+from ..research import deep, industry_reader, russian, search_routes
 from ..research.memo_sources import source_url
 from . import automatic, discovery, registry_match, team_search, verification
 from .intro import LEGAL, name_key, normalized
@@ -29,7 +29,8 @@ DIRECTORIES = {
 }
 LEGAL_PAGE = re.compile(
     r"реквизит|контакт|оферт|соглашени|политик|юридическ|contact|requis|rekviz|"
-    r"legal|imprint|mentions-legales|terms|policy|privacy|ofert|kontakt|about",
+    r"legal|imprint|mentions-legales|terms|policy|privacy|ofert|kontakt|about|"
+    r"о компании|карточка (?:организации|компании)|company/documents|реквизиты",
     re.I,
 )
 FORM = re.compile(r"^(?:(?:пао|ао|ооо|зао|оао|ано|дпо|гк|группа компаний) )+")
@@ -226,7 +227,7 @@ def related(f, url):
 
 
 async def public_sources(f, hits, keys):
-    if not keys.get("EXA_API_KEY"):
+    if not search_routes.corporate(keys):
         return [], "disabled"
     queries = public_queries(f, hits)
     if not queries:
@@ -237,7 +238,7 @@ async def public_sources(f, hits, keys):
         timeout=12, trust_env=False, proxy=verification.search_proxy()
     ) as client:
         for query in queries:
-            response = await deep.fetch(client, {"EXA_API_KEY": keys["EXA_API_KEY"]}, "ru", query)
+            response = await deep.fetch(client, search_routes.corporate(keys), "ru", query)
             failed |= response.get("status") in {"error", "rate_limited", "unavailable"}
             for item in response.get("items") or []:
                 url = source_url(item.get("url") or "")
@@ -286,6 +287,9 @@ async def pages(f, sources):
             )
 
     fetched = []
+    # Keep the existing crawl bounded. A company card is often a PDF one
+    # click beyond the contact page. Read only labelled same-site files.
+    cards = {}
     for _ in range(2):
         batch = list(urls.items())[: max(0, 9 - len(fetched))]
         if not batch:
@@ -303,15 +307,28 @@ async def pages(f, sources):
                     and len(link) < 350
                     and not any(link == u for (u, _), _doc in fetched)
                 ):
+                    if urlsplit(link).path.lower().endswith(".pdf") and re.search(
+                        r"реквизит|карточк|requisites|rekviz|company.card", label + " " + link, re.I
+                    ):
+                        cards.setdefault(link, domain)
                     urls.setdefault(link, domain)
         urls = dict(sorted(urls.items(), key=lambda pair: not automatic.CONTACT.search(pair[0])))
+    seen = {u for (u, _), _doc in fetched}
+    extra = [(u, d) for u, d in cards.items() if u not in seen][:2]
+    if extra:
+        fetched.extend(zip(extra, await asyncio.gather(*(read(u, d) for u, d in extra))))
     result = {}
     for (_, domain), doc in fetched:
         url = source_url(doc.get("url", ""))
         if not url or not industry_reader.scoped(url, domain) or not doc.get("pages"):
             continue
-        text = normalized(" ".join([*doc["pages"], *doc.get("legal_labels", [])])[:650000])
-        result[url] = dict(url=url, text=text, related=True, read=True)
+        if doc.get("format") == "pdf":
+            for page_no, page in enumerate(doc["pages"], 1):
+                ref = f"{url}#page={page_no}"
+                result[ref] = dict(url=ref, text=normalized(page), related=True, read=True)
+        else:
+            text = normalized(" ".join([*doc["pages"], *doc.get("legal_labels", [])])[:650000])
+            result[url] = dict(url=url, text=text, related=True, read=True)
     return list(result.values())
 
 

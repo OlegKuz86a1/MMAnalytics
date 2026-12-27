@@ -16,6 +16,7 @@ from xml.etree import ElementTree as ET
 
 import httpx
 
+from osint_agent import analysis_profile as profile
 from osint_agent.market.providers.base import (
     BaseProvider,
     DocumentResult,
@@ -128,6 +129,9 @@ class YandexSearchProvider(BaseProvider):
                 source=self.name,
             )
         q = query.strip()
+        if budget <= 0 or profile.blocked_query(q, always=True):
+            return SearchPage(items=[], status=SourceStatus.empty, source=self.name,
+                              message="Запрос исключён проверкой данных или лимитом.")
         if not q:
             return SearchPage(items=[], status=SourceStatus.empty, message="Пустой запрос", source=self.name)
 
@@ -149,7 +153,10 @@ class YandexSearchProvider(BaseProvider):
 
         try:
             client = await self._get_client()
-            resp = await client.post(YANDEX_URL, json=body, headers=headers)
+            resp = await client.post(YANDEX_URL, json=body, headers=headers, follow_redirects=False)
+            if resp.status_code == 402:
+                return SearchPage(items=[], status=SourceStatus.error, source=self.name,
+                                  message="Проверьте баланс Яндекса.", error_code="payment_required")
             if resp.status_code in (401, 403):
                 return SearchPage(items=[], status=SourceStatus.error, source=self.name,
                                   message="Поиск Yandex отклонил авторизацию", error_code="auth_error")
@@ -170,7 +177,7 @@ class YandexSearchProvider(BaseProvider):
         except ValueError:
             return SearchPage(items=[], status=SourceStatus.error, message="Некорректный JSON поиска", source=self.name)
 
-        raw = payload.get("rawData")
+        raw = payload.get("rawData") if isinstance(payload, dict) else None
         if not isinstance(raw, str) or not raw.strip():
             # HTTP 200 без rawData — ошибка формата, не пустой успех (P06)
             return SearchPage(

@@ -26,8 +26,15 @@ async def analyze_slide(
     verify: bool = True,
 ) -> list[DeckFact]:
     facts = await extract_slide(client, raw.number, raw.text, raw.image_png, input_mode)
-    for fact in facts:
-        if verify:
+    from . import report_schedule
+    from .extract import verify_group
+
+    grouped = verify and input_mode == "text" and len(facts) > 1 and report_schedule.enabled()
+    votes = await verify_group(client, facts, raw.text) if grouped else []
+    for i, fact in enumerate(facts):
+        if grouped:
+            fact.verdict = votes[i]
+        elif verify:
             fact.verdict = await verify_fact(client, fact, raw.text, raw.image_png, input_mode)
         assess_fact(fact, raw.text)
         if raw.ocr_used:
@@ -50,7 +57,13 @@ async def analyze_deck(
     slides: list[Slide] = []
     facts: list[DeckFact] = []
     failed = 0
-    for index, raw in enumerate(raws):
+    from . import report_schedule, review_parallel
+
+    completed = 0
+
+    async def read(raw):
+        nonlocal completed
+        rows = []
         slide = Slide(
             number=raw.number,
             text=raw.text,
@@ -59,17 +72,26 @@ async def analyze_deck(
         )
         if should_analyze(raw.text, input_mode != "text" and raw.image_png is not None):
             try:
-                facts.extend(await analyze_slide(client, raw, input_mode=input_mode))
+                rows = await analyze_slide(client, raw, input_mode=input_mode)
             except LocalLLMError as exc:
                 if exc.code == "llm_unavailable":
                     raise
-                failed += 1
                 slide.error = exc.code
         else:
             slide.skipped = True
-        slides.append(slide)
+        completed += 1
         if progress:
-            await progress(index + 1, len(raws))
+            await progress(completed, len(raws))
+        return slide, rows
+
+    if report_schedule.enabled() and input_mode == "text":
+        results = await review_parallel.ordered(raws, read)
+    else:
+        results = [await read(raw) for raw in raws]
+    for slide, rows in results:
+        failed += int(bool(slide.error))
+        slides.append(slide)
+        facts.extend(rows)
     if raws and failed == len(raws):
         raise LocalLLMError("llm_bad_json", "Модель не смогла обработать ни один слайд")
 

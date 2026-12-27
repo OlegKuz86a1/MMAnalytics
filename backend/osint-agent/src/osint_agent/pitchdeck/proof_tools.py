@@ -1,6 +1,9 @@
 """Read-only, in-process tools. A capability is always scoped to one immutable input."""
 
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -62,7 +65,37 @@ TOOLS = {
 }
 
 
+_snapshot = ContextVar("report_evidence", default=None)
+
+
+@contextmanager
+def evidence_session():
+    token = _snapshot.set({})
+    try:
+        yield
+    finally:
+        _snapshot.reset(token)
+
+
 def collect(docs, check, report):
+    """Reuse an immutable packet only while the project and every primary input match."""
+    snapshot = _snapshot.get()
+    if snapshot is None:
+        return _collect(docs, check, report)
+    from .checkpoints import digest
+
+    sources = ("version", "revision", "date", "intelligence", "officers", "claim_check",
+               "deck_rivals", "recipient", "sections", "supplier_sources", "team_sources",
+               "field_review", "slide_reading")
+    stamp = digest([docs, check, [report.get(k) for k in sources]])
+    if stamp not in snapshot:
+        rows = _collect(docs, check, report)
+        snapshot.clear()
+        snapshot[stamp] = rows
+    return deepcopy(snapshot[stamp])
+
+
+def _collect(docs, check, report):
     records = []
     seen = set()
 

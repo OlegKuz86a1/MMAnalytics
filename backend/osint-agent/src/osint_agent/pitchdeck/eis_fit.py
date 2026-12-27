@@ -234,10 +234,14 @@ async def analyze(market, model, docs, progress):
     if not targets or not docs:
         return
     stats = market["fit"] = dict(total=len(targets), checked=0, counts={}, complete=False)
-    for offset in range(0, len(targets), 4):
+    from . import review_parallel
+
+    async def compare(offset):
         progress(f"Сопоставляю требования с документами проекта · {offset} из {len(targets)}")
         rows = targets[offset : offset + 4]
-        results = await batch(model, rows, docs)
+        return rows, await batch(model, rows, docs)
+
+    for rows, results in await review_parallel.independent(range(0, len(targets), 4), compare):
         for i, (_, fact) in enumerate(rows, 1):
             fit = results.get(i, dict(status="unchecked", label=LABELS["unchecked"]))
             fact["fit"] = fit

@@ -1,4 +1,5 @@
-const origin = 'http://localhost:8000';
+import {fundPrefix} from './fundScope.js';
+const origin = 'http://localhost:8000'+fundPrefix;
 export const projectBase = origin + '/api/v1/pitchdeck/projects';
 
 export async function projectRequest(id='', path='', method='GET', payload) {
@@ -16,9 +17,14 @@ export async function projectRequest(id='', path='', method='GET', payload) {
   return result;
 }
 
-export function uploadDocuments(files, id='') {
+export function uploadDocuments(files, id='', model='qwen4', consent=false, searchProvider='') {
   const form=new FormData();
   for (const file of files) form.append('files',file);
+  if(!id && searchProvider)form.append('search_provider',searchProvider);
+  if(!id && model!=='qwen4'){
+    form.append('analysis_model',model);
+    if(consent) form.append('cloud_consent','yes');
+  }
   return projectRequest(id,id?'/files':'','POST',form);
 }
 

@@ -160,7 +160,14 @@ def database():
     return Path(os.getenv("MMA_DECK_EIS_DB") or Path.home() / ".cache/mma2/eis/contracts.sqlite")
 
 
+def index_223(db):
+    """Build once during maintenance. Never initiate a schema change from report readers."""
+    db.execute("""CREATE INDEX IF NOT EXISTS coverage_223 ON contracts(substr(signed,1,4), signed)
+      WHERE excluded=0 AND json_extract(data,'$.law')='223'""")
+
+
 def connect(path):
+    fresh = not path.exists()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=12)
     db.executescript("""
@@ -174,6 +181,8 @@ def connect(path):
       json_extract(data,'$.region'), signed) WHERE excluded=0;
     CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(title,lines,sector);
     """)
+    if fresh:
+        index_223(db)
     return db
 
 

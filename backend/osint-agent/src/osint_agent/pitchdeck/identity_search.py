@@ -8,7 +8,7 @@ from datetime import date
 
 import httpx
 
-from ..research import deep, russian
+from ..research import deep, russian, search_routes
 from ..research.memo_sources import source_url
 from . import (
     automatic,
@@ -216,6 +216,22 @@ def facts(report, extracted):
         sites=contacts,
         alias=alias,
     )
+    # A rejected automatic link must not erase the literal organisation from the
+    # secondary search. The brand may occur only on an interior slide.
+    from . import printed_identity
+
+    cue = printed_identity.lead(report) if not group else None
+    if cue and not (set(applicant) - {cue["legal"]}):
+        pages_used = sorted(cue["slides"])
+        result.update(
+            brand=cue["query"],
+            brand_slides=pages_used,
+            printed_legal=cue["legal"],
+            applicant={cue["legal"]: cue["slides"]},
+            literal=dict(company=cue["label"], slides=pages_used),
+            alias="",
+        )
+        result["sites"].setdefault(cue["host"], set()).update(cue["domain_slides"])
     result["cities"] = identity_links.locations(result)
     return result
 
@@ -275,7 +291,7 @@ async def contact_record(client, key, f):
 
 async def past_officer(client, keys, f):
     """Look up a contact-page director. Require a second source tying the ID to the domain."""
-    if f.get("group") or len(f["sites"]) != 1 or not keys.get("EXA_API_KEY"):
+    if f.get("group") or len(f["sites"]) != 1 or not search_routes.corporate(keys):
         return
     domain, nums = next(iter(f["sites"].items()))
     if not re.fullmatch(r"[a-z0-9-]+\.(?:ru|com|net|org)", domain):
@@ -306,7 +322,7 @@ async def past_officer(client, keys, f):
     async with httpx.AsyncClient(
         timeout=12, trust_env=False, proxy=verification.search_proxy()
     ) as public:
-        result = await deep.fetch(public, {"EXA_API_KEY": keys["EXA_API_KEY"]}, "ru",
+        result = await deep.fetch(public, search_routes.corporate(keys), "ru",
                                   f'"{domain}" реквизиты ИНН ОГРН компания')
     for entry in result.get("items") or []:
         url = source_url(entry.get("url") or "")
@@ -593,7 +609,7 @@ def evidence(f, records, sources):
         director = any(officer_matches(n, full) for n in roles for full in trustworthy)
         domain = bool(ident["domain"] and ident["domain"] in f["sites"])
         if direct:
-            pages_used.add(1)
+            pages_used.update(f.get("brand_slides", [1]))
         if domain:
             pages_used.update(f["sites"][ident["domain"]])
         pages_used.update(f["people"][n] for n in roles)
@@ -612,7 +628,7 @@ def evidence(f, records, sources):
         if related_brand and not direct and (short or roles or domain):
             proof.append("В названии юрлица встречается часть названия проекта.")
             if f["brand"]:
-                pages_used.add(1)
+                pages_used.update(f.get("brand_slides", [1]))
             else:
                 pages_used.update(n for numbers in f["sites"].values() for n in numbers)
         if members:
@@ -669,7 +685,7 @@ def evidence(f, records, sources):
         if public_id:
             pages_used.update(f["sites"].get(deep.host(legal_url), set()))
             if not pages_used and (direct or related_brand):
-                pages_used.add(1)
+                pages_used.update(f.get("brand_slides", [1]))
             proof.append("На сайте совпали название и ИНН из Чеко.")
             refs.append(dict(url=legal_url, place="Реквизиты компании"))
         for src in sources:
@@ -688,7 +704,7 @@ def evidence(f, records, sources):
                 site_proof = True
         # A legal name selected by the model is only a lead. Require separate
         # evidence from a contact, an officer, or a page retrieved directly.
-        if not pages_used or not (
+        supported = bool(
             members
             or exact
             or (applicant and (domain or roles or short or public_id or activity_match
@@ -699,8 +715,11 @@ def evidence(f, records, sources):
             or activity_match
             or (direct and (domain or roles or short))
             or (domain and roles)
-        ):
+        )
+        if not pages_used or (not supported and legal != f.get("printed_legal")):
             continue
+        if not supported:
+            proof.append("Совпало только название. Связь с проектом требует проверки.")
         year = max([f["years"][n] for n in pages_used if n in f["years"]], default=None)
         registered = d.get("ДатаРег") or ""
         later = bool(year and registered[:4].isdigit() and int(registered[:4]) > year)
@@ -741,6 +760,7 @@ def evidence(f, records, sources):
                 local_profile=bool(local),
                 activity_match=activity_match,
                 applicant=bool(applicant),
+                name_only=not supported,
             )
         )
     return sorted(candidates, key=lambda x: (-x["rank"], x["inn"]))
@@ -752,6 +772,8 @@ async def recommend(f, candidates, model):
     # Let the model select an existing pair. It cannot invent an identifier or a reason.
     options = []
     for c in candidates:
+        if c.get("name_only"):
+            continue
         if c["members"]:
             basis = "Связь по учредителям в Чеко"
         elif c["director"]:

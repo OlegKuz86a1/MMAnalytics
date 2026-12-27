@@ -6,7 +6,7 @@ from datetime import date
 
 import httpx
 
-from ..research import competitors, deep, industry_reader
+from ..research import competitors, deep, industry_reader, search_routes
 from . import independent_sources as outside
 from . import matrix_search, verification
 from .intelligence import domain
@@ -72,7 +72,7 @@ async def collect(rec, intel, progress):
     keys = verification.credentials()
     plan = (
         jobs(people, intel.get("topic") or "")
-        if keys.get("TAVILY_API_KEY") or keys.get("EXA_API_KEY")
+        if search_routes.web(keys)
         else []
     )
     progress("Ищу тарифы, внедрения и отзывы заказчиков о выборе продукта")
@@ -83,7 +83,7 @@ async def collect(rec, intel, progress):
 
         async def search(lang, q):
             async with gate:
-                return await deep.fetch(client, keys, lang if keys.get("EXA_API_KEY") else "ru", q)
+                return await deep.fetch(client, keys, lang if search_routes.international(keys) else "ru", q)
 
         results = await asyncio.gather(
             *(search(lang, q) for _, _, lang, q in plan), return_exceptions=True
@@ -250,7 +250,7 @@ def followups(result):
 async def follow(result, web):
     keys = verification.credentials()
     plan = list(followups(result))
-    if not plan or not (keys.get("TAVILY_API_KEY") or keys.get("EXA_API_KEY")):
+    if not plan or not search_routes.web(keys):
         return dict(requests=0, responses=0, pages=[])
     gate = asyncio.Semaphore(3)
     async with httpx.AsyncClient(

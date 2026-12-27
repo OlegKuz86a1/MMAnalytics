@@ -11,10 +11,12 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from osint_agent import analysis_profile
 from osint_agent.connectors.checko import CheckoConnector
 from osint_agent.research import competitors, deep, industry_reader, russian
 from osint_agent.research.memo_sources import source_url
 
+from ..research import search_routes
 from . import verification as v
 from .entities import _INN, valid_ogrn
 from .intro import LEGAL, introductions, name_key, normalized
@@ -167,6 +169,8 @@ async def site_identity(domain):
 
 
 async def lookup(client, key, kind, value):
+    if analysis_profile.cloud() and len(str(value)) != {"inn": 10, "ogrn": 13}.get(kind):
+        return None
     r = await client.post(CheckoConnector.BASE_URL + "/company", json={"key": key, kind: value})
     r.raise_for_status()
     payload = r.json()
@@ -197,6 +201,8 @@ async def exact_name(client, key, report):
     if len(names) != 1:
         return None
     expected, entry = next(iter(names.items()))
+    if analysis_profile.blocked_query(entry["query"]):
+        return None
     # Search by the distinctive part. Check the entire name, including legal form, locally.
     r = await client.post(
         CheckoConnector.BASE_URL + "/search",
@@ -476,11 +482,12 @@ async def indexed_pages(domain, keys):
     """Retrieve only public excerpts from this exact domain, never submit slide text."""
     result = []
     async with httpx.AsyncClient(timeout=15, trust_env=False, proxy=v.search_proxy()) as client:
-        for provider in ("TAVILY_API_KEY", "EXA_API_KEY"):
-            if not keys.get(provider):
-                continue
+        providers = [search_routes.corporate(keys)] if search_routes.yandex(keys) else [
+            {key: keys[key]} for key in ("TAVILY_API_KEY", "EXA_API_KEY") if keys.get(key)
+        ]
+        for provider in providers:
             response = await deep.fetch(
-                client, {provider: keys[provider]}, "ru", f"site:{domain} продукция услуги каталог"
+                client, provider, "ru", f"site:{domain} продукция услуги каталог"
             )
             for x in response["items"]:
                 url = source_url(x.get("url") or "")

@@ -11,7 +11,7 @@ from ..editorial import writers
 from . import documents as d
 from .discovery import INT, STRING, fields
 from .investment import evidence
-from .llm import LocalTextClient
+from .llm import LocalLLMError, LocalTextClient
 from .project_form import fingerprint
 from .reader import ACCEPT, verified_text
 
@@ -149,6 +149,12 @@ def parse(topic, raw, sources):
 
 
 async def query(client, prompt, schema, limit):
+    if isinstance(client, LocalTextClient) and isinstance(
+        getattr(client, "_slots", None), asyncio.Semaphore
+    ):
+        return await client.chat_json(
+            prompt, schema=schema, max_tokens=limit, execution_timeout=80
+        )
     return await asyncio.wait_for(
         client.chat_json(prompt, schema=schema, max_tokens=limit), timeout=80
     )
@@ -217,6 +223,50 @@ async def revise(client, topic, row):
     return row
 
 
+def align_passages(refs, sources):
+    """The corpus folds whitespace. Resolve to original text on the same page only."""
+    from .discovery import flatten
+
+    def identity(row):
+        return row["file"], row["part"], row["place"], flatten(row["quote"])
+
+    index = {identity(s): s for s in sources}
+    if not all(identity(s) in index for s in refs):
+        return []
+    return [index[identity(s)] for s in refs]
+
+
+async def shared_entries(client, docs, sources):
+    """Reuse only audited observations with an exact passage in this source set."""
+    from . import report_schedule, underwriting
+
+    if not report_schedule.sharing(client, docs):
+        return {}
+    draft = await report_schedule.document_findings(client, docs, lambda _: None)
+    projected = {}
+    for i, topic in enumerate(TOPICS, 1):
+        key = topic["id"]
+        x = draft.get(key)
+        if not x or underwriting.weak_relation(key, x) or x["signal"] == "none":
+            continue
+        refs = x.get("sources") or []
+        if report_schedule.compact():
+            refs = align_passages(refs, sources)
+        if not refs or not all(s in sources for s in refs):
+            continue
+        raw = dict(
+            evidence=x["fact"], conclusion=x["effect"], question=x["ask"],
+            status="limited", refs=[sources.index(s) + 1 for s in refs],
+        )
+        row = parse(topic, raw, sources)
+        if row:
+            projected[i] = row
+    if not projected:
+        return {}
+    accepted = await audit(client, projected)
+    return {i: projected[i] for i in accepted}
+
+
 async def sections(folder, docs, client, progress):
     sources = evidence(docs)
 
@@ -241,6 +291,11 @@ async def sections(folder, docs, client, progress):
         for i, topic in enumerate(TOPICS, 1)
     }
     approved = {i: d.load(path, None) for i, path in files.items() if path.exists()}
+    if not approved:
+        try:
+            approved.update(await shared_entries(client, docs, sources))
+        except (ValueError, KeyError, TypeError, asyncio.TimeoutError, LocalLLMError):
+            log.warning("shared_section_review_unavailable")
     retry = set(files) - approved.keys()
     if retry:
         progress("Подбираю выдержки для каждого раздела")
@@ -333,7 +388,9 @@ async def cross_check(client, entries):
             flags = {p: verdict[p] for p in pairs if verdict.get(p) in CLASS["enum"][1:]}
             flags.update({p: "ok" for p in focus if verdict.get(p) == "ok"})
             # Review material links even when the broad pass found no discrepancies.
-            for start in range(0, len(flags), 3):
+            from . import report_schedule, review_parallel
+
+            async def explain(start):
                 batch = list(flags)[start : start + 3]
                 indexes = sorted({n for p in batch for n in pairs[p]})
                 packet = excerpt_data({i: eligible[i] for i in indexes})
@@ -346,14 +403,24 @@ async def cross_check(client, entries):
                     )
                 except Exception as exc:
                     log.warning("section_explanation_failed %s", type(exc).__name__)
-                    continue
+                    return {}
+                results = {}
                 for p in batch:
                     if not isinstance(reply.get(p), dict):
                         continue
                     i, j = pairs[p]
                     finding = pair_item(reply[p], eligible[i], eligible[j], flags[p])
                     if finding is not None:
-                        checks[p] = finding
+                        results[p] = finding
+                return results
+
+            offsets = range(0, len(flags), 3)
+            if report_schedule.compact():
+                for group in await review_parallel.ordered(offsets, explain):
+                    checks.update(group)
+            else:
+                for start in offsets:
+                    checks.update(await explain(start))
     except Exception as exc:
         log.warning("section_cross_failed %s", type(exc).__name__)
     state = "unavailable" if not checks else "complete" if len(checks) == total else "partial"

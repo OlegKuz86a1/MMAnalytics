@@ -11,7 +11,7 @@ from osint_agent.market.providers.exa_search import ExaSearchProvider
 from osint_agent.market.providers.tavily_search import TavilySearchProvider
 from osint_agent.market.research_budget import ResearchBudget
 
-from . import search_session
+from . import search_routes, search_session
 from .collector import dated
 from .memo_sources import source_url
 
@@ -77,7 +77,33 @@ def follow_up(t, year):
 
 async def fetch(client, keys, lang, text):
     """Retry the same public request once with Exa. Never retry a successful empty search."""
-    tavily = keys.get("TAVILY_API_KEY") if lang == "ru" else None
+    from . import public_index
+
+    index = public_index.current()
+    if index is not None:
+        items = index.find(text)
+        return dict(status="ok" if items else "empty", items=items, provider="public_archive")
+    if search_routes.yandex(keys):
+        from osint_agent.market.providers.web_search import YandexSearchProvider
+
+        # Do not route Yandex traffic through the separate Exa/Tavily proxy.
+        region = "COM" if lang == "en" else "RU"
+
+        async def submit():
+            async with httpx.AsyncClient(timeout=14, trust_env=False) as direct:
+                provider = YandexSearchProvider(keys["YANDEX_API_KEY"], keys["YANDEX_FOLDER_ID"],
+                                                client=direct)
+                return await _page(provider, text, region=region)
+
+        run = search_session.current()
+        if run is None:
+            return await submit()
+        return await run.lookup("yandex_search",
+                                keys["YANDEX_API_KEY"] + ":" + keys["YANDEX_FOLDER_ID"],
+                                region + " " + text.strip(), submit)
+    tavily = keys.get("TAVILY_API_KEY") if lang == "ru" or (
+        search_routes.mode() == "tavily" and not keys.get("EXA_API_KEY")
+    ) else None
     exa = keys.get("EXA_API_KEY")
     run = search_session.current()
 
@@ -104,9 +130,12 @@ async def fetch(client, keys, lang, text):
     return {"status": "not_configured", "items": [], "provider": "none"}
 
 
-async def _page(provider, text):
+async def _page(provider, text, *, region=None):
+    filters = {"research_text": True}
+    if region:
+        filters["region"] = region
     try:
-        page = await provider.search(text, filters={"research_text": True}, budget=9)
+        page = await provider.search(text, filters=filters, budget=9)
     except (httpx.HTTPError, ValueError, TypeError):
         return {"status": "error", "items": [], "provider": provider.name}
     return dict(

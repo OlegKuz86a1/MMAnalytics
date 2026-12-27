@@ -6,7 +6,7 @@ from datetime import date
 
 import httpx
 
-from ..research import competitors, deep, industry_reader
+from ..research import competitors, deep, industry_reader, search_routes
 from . import independent_sources as outside
 from . import matrix_search, verification
 from .intelligence import domain
@@ -60,12 +60,12 @@ async def collect(rec, intel, progress):
     keys = verification.credentials()
     plan = (
         queries(host, intel.get("topic") or "")
-        if keys.get("TAVILY_API_KEY") or keys.get("EXA_API_KEY")
+        if search_routes.web(keys)
         else []
     )
     # A missing website should not disable independent research. Only use the
     # registry's public company title and the validated public product category.
-    if not plan and not host and (keys.get("TAVILY_API_KEY") or keys.get("EXA_API_KEY")):
+    if not plan and not host and search_routes.web(keys):
         v = rec.get("verification") or {}
         title = re.sub(r"^(?:ООО|АО|ОАО|ПАО|ЗАО)\s+", "", v.get("company") or "", flags=re.I)
         title = title.strip(' «»"')
@@ -81,7 +81,7 @@ async def collect(rec, intel, progress):
                 ("en", f'"{title}" {topic} результаты испытаний'),
             ]
     scoped = bool(plan)
-    if not plan and (keys.get("TAVILY_API_KEY") or keys.get("EXA_API_KEY")):
+    if not plan and search_routes.web(keys):
         plan = sector_queries(rec)
     progress("Ищу внешние источники для проверки заявлений проекта")
     gate = asyncio.Semaphore(3)
@@ -91,7 +91,7 @@ async def collect(rec, intel, progress):
 
         async def task(lang, q):
             async with gate:
-                return await deep.fetch(client, keys, lang if keys.get("EXA_API_KEY") else "ru", q)
+                return await deep.fetch(client, keys, lang if search_routes.international(keys) else "ru", q)
 
         results = await asyncio.gather(*(task(*q) for q in plan), return_exceptions=True)
     links = {}

@@ -300,9 +300,11 @@ def accept(raw, refs):
 
 async def events(client, web, pages, items, progress, *, prefix=""):
     p = web["topic"]
-    tests = {}
     short = list(shortlist(pages, p, items))
-    for n, (role, refs) in enumerate(short, 1):
+    from . import review_parallel
+
+    async def examine(job):
+        n, (role, refs) = job
         progress(f"Сверяем сведения о покупателях и поставках · {n} из {len(short)}")
         payload = dict(
             product=p["topic"],
@@ -321,19 +323,23 @@ async def events(client, web, pages, items, progress, *, prefix=""):
             names = [x["name"] for x in items if dp.contains(page["body"], [x["name"]])]
             if page.get("opened") and names:
                 if case := await outcome(client, page, names):
-                    tests[str(n)] = dict(case, role=role)
-            continue
+                    return dict(case, role=role)
+            return None
         if role == "brand" or (role == "buyer" and refs[0].get("retrieved") != "original"):
-            continue
+            return None
         raw = await ask(client, f"{prefix}event.{n}", "event", payload, SCHEMA, 520)
         if card := accept(raw, refs):
             if role in {"buyer", "spec"} and not dp.contains(card["text"], dp.nameset(p)):
-                continue
+                return None
             if role == "buyer" and not card["buyer"]:
-                continue
+                return None
             if role == "tender" and card["kind"] != "requirement":
-                continue
-            tests[str(n)] = dict(card, role=role)
+                return None
+            return dict(card, role=role)
+        return None
+
+    cards = await review_parallel.independent(enumerate(short, 1), examine)
+    tests = {str(n): card for n, card in enumerate(cards, 1) if card}
     result = []
     for i in range(0, len(tests), 3):
         part = {k: tests[k] for k in list(tests)[i : i + 3]}

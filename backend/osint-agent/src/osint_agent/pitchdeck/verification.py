@@ -23,6 +23,7 @@ from osint_agent.research import competitors, deep, rival_fit, russian
 from osint_agent.research.memo_sources import source_url
 from osint_agent.research.service import Topic, root
 
+from ..research import search_routes
 from .entities import _INN, valid_ogrn
 from .intelligence import sector
 from .private import secret, workspace_inference
@@ -54,12 +55,13 @@ class PublicProfile(BaseModel):
         return self
 
 
+def configured_search():
+    return search_routes.configured(secret if workspace_inference() else os.getenv)
+
+
 def credentials():
     read = secret if workspace_inference() else os.getenv
-    return {
-        name: read("MMA_DECK_" + name) or ""
-        for name in ("CHECKO_API_KEY", "EXA_API_KEY", "TAVILY_API_KEY")
-    }
+    return dict(search_routes.credentials(read), CHECKO_API_KEY=read("MMA_DECK_CHECKO_API_KEY") or "")
 
 
 def digest(report):
@@ -381,6 +383,8 @@ def materials(report, topic, search):
 
 def search_proxy():
     """Only for the two HTTPS search APIs. Never inherit a system-wide proxy."""
+    if search_routes.mode() == "yandex":
+        return None
     value = os.getenv("MMA_DECK_SEARCH_PROXY", "").strip()
     if not value:
         return None
@@ -423,6 +427,10 @@ async def collect_public(profile, identity, keys, model=None):
                     "manufacturers our products official website",
                     "online app service pricing official website",
                 )
+            if search_routes.yandex(keys):
+                page = await deep.fetch(client, search_routes.corporate(keys), lang, text)
+                pages[original] = page
+                return page
             order = ["Tavily", "Exa"] if lang == "ru" else ["Exa", "Tavily"]
             for name in order:
                 key = name.upper() + "_API_KEY"
@@ -622,14 +630,14 @@ async def verify(report, p, keys, review=None, *, binding=None, product=None, mo
 RIVAL_FAILURE = "Не удалось сопоставить четыре признака. Список предложений сохранён."
 RIVAL_PARTIAL = "Сравнение конкурентов не завершено."
 INDEXED_SUBJECT = (
-    "Сайт компании не ответил. Для сравнения использована копия страницы из Exa. "
+    "Сайт компании не ответил. Для сравнения использована копия страницы из поисковой выдачи. "
     "Сверьте характеристики продукта с оригиналом."
 )
 
 
 async def indexed_subject(profile):
     """Fetch once, using only the public product and confirmed corporate domain."""
-    key = credentials()["EXA_API_KEY"]
+    key = search_routes.corporate(credentials())
     if not key:
         return []
     checked = PublicProfile.model_validate(profile)
@@ -637,7 +645,7 @@ async def indexed_subject(profile):
     domain = checked.domain.removeprefix("www.")
     async with httpx.AsyncClient(timeout=8, trust_env=False, proxy=search_proxy()) as client:
         result = await deep.fetch(
-            client, {"EXA_API_KEY": key}, "en", f"site:{domain} {checked.ru.lower()}"
+            client, key, "ru", f"site:{domain} {checked.ru.lower()}"
         )
     pages = {}
     for item in result.get("items", []):

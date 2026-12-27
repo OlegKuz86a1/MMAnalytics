@@ -201,7 +201,12 @@ async def build_report(deck, path, client, *, reading=None):
         classify(f, by_number[f.slide])
     checks, notes = await asyncio.to_thread(read_columns, path, slides)
     deck.checks = checks
-    deck.entities = await asyncio.to_thread(extract_entities, slides)
+    from . import identity_roles, report_schedule
+
+    deck.entities = (
+        await identity_roles.names_for(slides)
+        if report_schedule.unified() else await asyncio.to_thread(extract_entities, slides)
+    )
     _roles(deck.entities, checks, slides)
     deck.highlights = highlights(deck.facts, slides, checks)
     deck.red_flags = (

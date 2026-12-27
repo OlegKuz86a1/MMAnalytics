@@ -219,7 +219,9 @@ async def review(client, pool, result):
     # Separate facts about acquisitions from substitution scenarios.
     accepted = {}
     history = []
-    for group in (("ai",), ("exit",), ("timing",)):
+    from . import report_schedule, review_parallel
+
+    async def evaluate(group):
         choices = {
             k: v
             for k, v in pool.items()
@@ -240,10 +242,20 @@ async def review(client, pool, result):
                 )
             )
         }
-        rows, rounds = await review_topics(client, choices, group)
-        accepted.update(rows)
-        history.extend(rounds)
+        return await review_topics(client, choices, group)
+
+    groups = (("ai",), ("exit",), ("timing",))
+    if report_schedule.overlap_sources() and report_schedule.slots() > 1:
+        for rows, rounds in await review_parallel.ordered(groups, evaluate):
+            accepted.update(rows)
+            history.extend(rounds)
         result.update(items=accepted, history=history)
+    else:
+        for group in groups:
+            rows, rounds = await evaluate(group)
+            accepted.update(rows)
+            history.extend(rounds)
+            result.update(items=accepted, history=history)
     return accepted, history
 
 
@@ -321,10 +333,18 @@ async def prepare(client, docs, check, report, paths):
         pool = material(docs, report, tables)
         if pool:
             result["evidence"] = pool
-            await limited(team.prepare, client, docs, report, paths, pool, seconds=115)
-            await limited(team.execution, client, report, seconds=75)
-            await limited(team.recover, client, report, seconds=65)
-            await review(client, pool, result)
+            from . import report_schedule
+
+            async def people():
+                await limited(team.prepare, client, docs, report, paths, pool, seconds=115)
+                await limited(team.execution, client, report, seconds=75)
+                await limited(team.recover, client, report, seconds=65)
+
+            if report_schedule.overlap_sources() and report_schedule.slots() > 1:
+                await report_schedule.joined(people(), review(client, pool, result))
+            else:
+                await people()
+                await review(client, pool, result)
     else:
         await limited(team.prepare, client, docs, report, paths, {}, seconds=32)
 

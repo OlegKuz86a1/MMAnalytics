@@ -7,10 +7,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+from osint_agent import analysis_profile as profile
 from osint_agent import event_log
 
 from ..pitchdeck import (
@@ -28,6 +29,7 @@ from ..pitchdeck.ingest import DeckReadError
 from ..pitchdeck.llm import LocalLLMError
 from ..pitchdeck.project_export import export
 from ..pitchdeck.project_form import QUESTIONS
+from ..research import search_routes
 from . import pitchdeck as api
 
 router = APIRouter(prefix="/api/v1/pitchdeck/projects", tags=["documents"])
@@ -97,7 +99,29 @@ async def incoming(files, existing):
 
 
 @router.post("", status_code=202)
-async def create(files: Files, request: Request):
+async def create(
+    files: Files,
+    request: Request,
+    analysis_model: Annotated[str, Form()] = profile.LOCAL,
+    cloud_consent: Annotated[str, Form()] = "",
+    search_provider: Annotated[str, Form()] = "",
+):
+    if search_provider:
+        if search_provider not in search_routes.PROVIDERS:
+            raise HTTPException(422, "Выберите поисковый сервис из списка.")
+        if not api.v.configured_search()[search_provider]:
+            raise HTTPException(503, "Поиск не настроен. Выберите другой сервис.")
+    if analysis_model not in (profile.LOCAL, profile.CLOUD):
+        raise HTTPException(422, "Выберите доступную модель.")
+    if analysis_model == profile.CLOUD:
+        if cloud_consent != "yes":
+            raise HTTPException(422, "Подтвердите передачу обезличенных признаков в GigaChat.")
+        if (
+            api.workspace_inference()
+            or getattr(request.app.state, "standalone_registry", False)
+            or not await profile.available()
+        ):
+            raise HTTPException(503, "GigaChat недоступна для этого проекта.")
     async with _upload:
         if not api.workspace_inference() and api._gate.locked():
             raise HTTPException(409, "Дождитесь окончания разбора предыдущего документа.")
@@ -109,7 +133,13 @@ async def create(files: Files, request: Request):
         try:
             if not (await client.health()).get("model_installed"):
                 raise HTTPException(503, "Модель недоступна на сервере.")
+            if analysis_model == profile.CLOUD and not isinstance(client, api.LocalTextClient):
+                raise HTTPException(503, "Для предварительной проверки нужна локальная Qwen4.")
             aid = repo.create(name, Path(name).suffix.lower(), content)
+            if search_provider:
+                d.store(repo.folder(aid) / search_routes.FILE, search_provider)
+            if analysis_model == profile.CLOUD:
+                profile.approve(repo.folder(aid))
             if len(data) > 1:
                 d.save_extras(repo.folder(aid), docs, data[1:])
             if not getattr(request.app.state, "standalone_registry", False):
@@ -396,7 +426,9 @@ async def generate(key, rec, folder, docs):
         async with _model:
             client = local()
             if _needs_deck_analysis(rec, folder):
-                if await _complete_deck(key, rec, client):
+                with profile.scope(folder):
+                    cancelled = await _complete_deck(key, rec, client)
+                if cancelled:
                     event_log.cancelled()
                     return
                 rec, folder, docs = await context(key)
@@ -407,16 +439,39 @@ async def generate(key, rec, folder, docs):
                 event_log.document("document.read", "project.summary.input", sha=doc.get("sha"),
                                    size=doc.get("size"), name=doc.get("name"))
             async with orchestrator.session(folder, rec, docs, client, notify) as (job, progress):
-                report = await orchestrator.core(rec, folder, docs, client, progress)
+                from ..pitchdeck import report_schedule
+
+                async def core():
+                    return await orchestrator.core(rec, folder, docs, client, progress)
+
+                async def assess(target):
+                    async def theses():
+                        progress("Проверяем инвестиционные тезисы по документам")
+                        with checkpoints.measure("sections"):
+                            await investment_sections.prepare(folder, target, docs, client, progress)
+
+                    async def finances():
+                        progress("Проверяем финансовые показатели и сценарии")
+                        with checkpoints.measure("finance"):
+                            await _add_finance(key, folder, target, docs, client)
+
+                    if report_schedule.slots() > 1:
+                        await report_schedule.joined(theses(), finances())
+                    else:
+                        await theses()
+                        await finances()
+                    return target
+
+                if report_schedule.sharing(client, docs) and report_schedule.slots() > 1:
+                    report, extras = await report_schedule.collect(core, lambda: assess({}))
+                    report.update(extras)
+                else:
+                    report = await core()
+                    if folder.exists():
+                        await assess(report)
                 if not folder.exists():
                     event_log.cancelled()
                     return
-                progress("Проверяем инвестиционные тезисы по документам")
-                with checkpoints.measure("sections"):
-                    await investment_sections.prepare(folder, report, docs, client, progress)
-                progress("Проверяем финансовые показатели и сценарии")
-                with checkpoints.measure("finance"):
-                    await _add_finance(key, folder, report, docs, client)
                 knowledge = None
                 if report.get("finance_only") or report.get("comparison"):
                     await orchestrator.visual_stage(folder, report, docs, rec, client, progress)
@@ -571,6 +626,11 @@ async def report(key: str):
 
 @event_log.tracked("stage.check", "competitors.compare")
 async def compare_again(key, repo, folder, version, original):
+    with profile.scope(folder):
+        await _compare_again(key, repo, folder, version, original)
+
+
+async def _compare_again(key, repo, folder, version, original):
     client = None
     try:
         async with _model:
@@ -631,6 +691,11 @@ async def comparison(key: str, version: int):
 
 @event_log.tracked("stage.check", "suppliers.review")
 async def review_suppliers(key, rec, folder, original, docs=None):
+    with profile.scope(folder):
+        await _review_suppliers(key, rec, folder, original, docs)
+
+
+async def _review_suppliers(key, rec, folder, original, docs=None):
     client = None
     try:
         def progress(msg):

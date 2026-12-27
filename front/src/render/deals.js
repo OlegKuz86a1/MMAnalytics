@@ -1,3 +1,4 @@
+import {managesFunds} from '../api/fundScope.js';
 import {fileTypes,projectBase,projectRequest} from '../api/documents.js';
 import {fileURL} from './attachments.js';
 
@@ -135,10 +136,12 @@ function detail(deal,route,tab,projects,data){
   const links=monitor?`<a class="btn" href="#room/${deal.id}">Дата-рум</a>
     <a class="btn primary" href="#room/${deal.id}/prepare-lp">Отчёт инвесторам</a>`:
     `<a class="btn" href="#portfolio/${deal.id}">Показатели</a>
-    <a class="btn" href="#room/${deal.id}/prepare">Подготовка документов</a>`;
+    <a class="btn" href="#room/${deal.id}/prepare">Подготовка документов</a>
+    ${deal.document_preparation?'<a class="btn primary" href="#room/'+deal.id+'/prepare-meetings">Подготовить заседание</a>':''}`;
   return `<a class="textlink" href="#${route}">${monitor?'К портфелю':'Все сделки'}</a>
     <div class="spread deal-title"><h1>${esc(deal.name)}</h1><div class="cluster">${links}</div></div>
-    <div class="cluster deal-data"><b>${stages[deal.stage]}</b> ${esc(deal.owner)} ${related}</div>
+    <div class="cluster deal-data"><b>${stages[deal.stage]}</b> ${esc(deal.owner)} ${related}
+      ${managesFunds()?`<a class="textlink" href="#settings/transfer/deal-${deal.id}">Перенести</a>`:''}</div>
     ${deal.next_action?`<p class="deal-next"><b>Следующее действие.</b> ${esc(deal.next_action)}</p>`:''}
     <details><summary>Изменить карточку сделки</summary>${editor(deal,projects,data,route)}</details>
     ${monitor?metricsHTML(deal):room(deal,tab)}

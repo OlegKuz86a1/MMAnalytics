@@ -1,8 +1,9 @@
-"""Single-fund deal register for the private workspace. Independent from analysis runs."""
+"""Fund-scoped deal register for the private workspace. Independent from analysis runs."""
 
 import asyncio
 import hashlib
 import json
+import os
 import sqlite3
 import tempfile
 from contextlib import closing, contextmanager
@@ -16,7 +17,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
-from osint_agent import event_log
+from osint_agent import event_log, fund_scope
 
 from ..pitchdeck import documents
 from . import pitchdeck
@@ -109,6 +110,23 @@ def changed(db, key, description):
     )
 
 
+def documents_enabled():
+    # A named repository can only be installed by the private directory after access checks.
+    if fund_scope.current.get() is not None:
+        return True
+    private = os.getenv("MMA_DOCUMENTS_PRIVATE_ROOT")
+    if private:
+        path = Path(private)
+        return bool(
+            path.is_absolute()
+            and path.is_dir()
+            and path.resolve() == Path(pitchdeck.get_repository().root).resolve()
+        )
+    root = os.getenv("MMA_DOCUMENTS_D1_ROOT")
+    return bool(root and Path(root).name == "documents-d1"
+                and Path(root).resolve() == Path(pitchdeck.get_repository().root).resolve())
+
+
 def detail(db, row):
     key = row["id"]
     metrics = [
@@ -127,7 +145,11 @@ def detail(db, row):
         (key,),
     )
     return dict(
-        row, metrics=metrics, files=[dict(f) for f in files], history=[dict(e) for e in log]
+        row,
+        **({"document_preparation": True} if documents_enabled() else {}),
+        metrics=metrics,
+        files=[dict(f) for f in files],
+        history=[dict(e) for e in log],
     )
 
 
@@ -238,6 +260,32 @@ def validate(name, content):
         ) from exc
 
 
+def store_file(db, key, stage, name, content, sha):
+    if db.execute(
+        "SELECT 1 FROM filings WHERE deal_id=? AND stage=? AND sha=? AND removed=0",
+        (key, stage, sha),
+    ).fetchone():
+        raise HTTPException(409, "Этот файл уже есть на выбранном этапе.")
+    usage = db.execute(
+        "SELECT coalesce(sum(length(data)),0) FROM blobs WHERE deal_id=? AND sha<>?", (key, sha)
+    ).fetchone()[0]
+    if usage + len(content) > ROOM_BYTES:
+        raise HTTPException(413, "В дата-руме одной сделки можно сохранить до 250 МБ.")
+    version = db.execute(
+        "SELECT coalesce(max(version),0)+1 FROM filings "
+        "WHERE deal_id=? AND stage=? AND name_key=?",
+        (key, stage, name.casefold()),
+    ).fetchone()[0]
+    db.execute("INSERT OR IGNORE INTO blobs VALUES(?,?,?)", (key, sha, content))
+    file_id = str(uuid4())
+    db.execute(
+        "INSERT INTO filings VALUES(?,?,?,?,?,?,?,?,?,0)",
+        (file_id, key, stage, name, name.casefold(), version, sha, len(content), now()),
+    )
+    changed(db, key, f"{STAGE_NAMES[stage]}. Добавлен файл «{name}», версия {version}")
+    return file_id
+
+
 @router.post("/{deal_id}/files/{stage}", status_code=201)
 def upload(deal_id: UUID, stage: Stage, revision: int, file: Annotated[UploadFile, File(...)]):
     key = str(deal_id)
@@ -249,28 +297,7 @@ def upload(deal_id: UUID, stage: Stage, revision: int, file: Annotated[UploadFil
     sha = hashlib.sha256(content).hexdigest()
     with connection(write=True) as db:
         current(db, key, revision)
-        if db.execute(
-            "SELECT 1 FROM filings WHERE deal_id=? AND stage=? AND sha=? AND removed=0",
-            (key, stage, sha),
-        ).fetchone():
-            raise HTTPException(409, "Этот файл уже есть на выбранном этапе.")
-        usage = db.execute(
-            "SELECT coalesce(sum(length(data)),0) FROM blobs WHERE deal_id=? AND sha<>?", (key, sha)
-        ).fetchone()[0]
-        if usage + len(content) > ROOM_BYTES:
-            raise HTTPException(413, "В дата-руме одной сделки можно сохранить до 250 МБ.")
-        version = db.execute(
-            "SELECT coalesce(max(version),0)+1 FROM filings "
-            "WHERE deal_id=? AND stage=? AND name_key=?",
-            (key, stage, name.casefold()),
-        ).fetchone()[0]
-        db.execute("INSERT OR IGNORE INTO blobs VALUES(?,?,?)", (key, sha, content))
-        file_id = str(uuid4())
-        db.execute(
-            "INSERT INTO filings VALUES(?,?,?,?,?,?,?,?,?,0)",
-            (file_id, key, stage, name, name.casefold(), version, sha, len(content), now()),
-        )
-        changed(db, key, f"{STAGE_NAMES[stage]}. Добавлен файл «{name}», версия {version}")
+        file_id = store_file(db, key, stage, name, content, sha)
         result = detail(db, current(db, key))
     event_log.bind_project(key)
     event_log.document("document.upload", "deal." + stage, uid=file_id, sha=sha,
@@ -281,6 +308,9 @@ def upload(deal_id: UUID, stage: Stage, revision: int, file: Annotated[UploadFil
 @router.get("/{deal_id}/files/{file_id}")
 def download(deal_id: UUID, file_id: UUID):
     with connection() as db:
+        if documents_enabled():
+            from .sample_forms import guard_download
+            guard_download(db, str(deal_id), str(file_id))
         row = db.execute(
             "SELECT name,data,sha FROM filings JOIN blobs USING(deal_id,sha) "
             "WHERE deal_id=? AND id=? AND removed=0",

@@ -374,6 +374,14 @@ async def probe(report, key, model, *, keep_conflict=False):
     )
 
 
+def input_hash(report, client):
+    return checkpoints.digest([
+        VERSION, PROMPT, SCHEMA, getattr(client, "model", None),
+        [(s["number"], s["text"]) for s in report["slides"]],
+        report.get("_cover_ocr") or "", report.get("_images") or {},
+    ])
+
+
 async def prime(folder, slides, client, key):
     """Run on the text layer in parallel with slide analysis. Never publish a deal decision."""
     report = dict(slides=[dict(number=p.number, text=p.text) for p in slides])
@@ -381,7 +389,28 @@ async def prime(folder, slides, client, key):
 
 
 async def precheck(folder, report, client, key):
-    match = await probe(report, key, client, keep_conflict=True)
+    from . import report_schedule
+
+    if report_schedule.unified():
+        prior = cached(folder)
+        if prior and prior.get("input_hash") == input_hash(report, client):
+            return
+    match = None
+    if report_schedule.unified() and key:
+        from . import printed_identity
+
+        if printed_identity.lead(report):
+            trace = {}
+            bound = await discovery.limited(
+                printed_identity.resolve, report, key, trace, seconds=20
+            )
+            if bound:
+                match = dict(
+                    signature=signature(report), created=time.time(), preview_only=True,
+                    binding=asdict(bound), printed_check=trace,
+                )
+    if not match:
+        match = await probe(report, key, client, keep_conflict=True)
     if match and match.get("blocked"):
         return
     if not match and key and not identity_search.group_pages(report):
@@ -405,6 +434,7 @@ async def precheck(folder, report, client, key):
                 )
     if not match or not folder.is_dir():
         return
+    match["input_hash"] = input_hash(report, client)
     documents.store(folder / FILE, match)
     identity = match["binding"]["identity"]
     async with httpx.AsyncClient(timeout=7, trust_env=False) as http:

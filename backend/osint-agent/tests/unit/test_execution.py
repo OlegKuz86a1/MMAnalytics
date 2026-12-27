@@ -211,3 +211,48 @@ def test_acronym_guards_other_application():
     words = (["покрыт", "защитн", "втп"], [["высок", "температур", "прибор"]])
     assert not search.score("Покрытие защитное подшипника", words)
     assert search.score("Покрытие ВТП", words)
+
+
+def test_archive_retries_only_the_slow_group(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+
+    path = tmp_path / "contracts.db"
+    path.touch()
+    raw = json.dumps(dict(BASE, subject="Насосы дозаторы", positions=[]))
+    calls = []
+
+    def interrupted(db, expr):
+        calls.append(expr)
+        if len(calls) in (2, 4):
+            raise sqlite3.OperationalError("interrupted")
+        return [(raw,)]
+
+    monkeypatch.setattr(search, "_ranked", interrupted)
+    result = search.archive_result(path, (["насос", "дозатор", "добавки"], []), {BUYER})
+    assert not result["complete"]
+    assert [row["reg"] for row in result["items"]] == [REG]
+    assert len(calls) == 4 and calls[1] == calls[2] and calls.count(calls[0]) == 1
+    calls.clear()
+    result = search.archive_result(path, (["насос", "дозатор"], []), set())
+    assert result["complete"] and len(result["items"]) == 1
+    monkeypatch.undo()
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        search.local(path, (["насос", "дозатор"], []), set())
+
+
+def test_ranked_archive_filters_before_limiting(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    with closing(sqlite3.connect(tmp_path / "contracts.db")) as db:
+        db.executescript("""
+        CREATE TABLE contracts(id INTEGER PRIMARY KEY, excluded INT, signed TEXT, data TEXT);
+        CREATE VIRTUAL TABLE terms USING fts5(title,lines,sector);
+        """)
+        for i in range(60):
+            db.execute("INSERT INTO contracts VALUES(?,?,?,?)",
+                       (i, int(i < 6), "2099-01-01" if i == 6 else "2025-01-01", str(i)))
+            db.execute("INSERT INTO terms(rowid,title) VALUES(?,?)", (i, "Насосы дозаторы"))
+        rows = search._ranked(db, '"насос"* AND "дозатор"*')
+        assert [int(r[0]) for r in rows] == list(range(7, 57))

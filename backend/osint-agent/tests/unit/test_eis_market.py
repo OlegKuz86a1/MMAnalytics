@@ -138,3 +138,18 @@ def test_brand_cross_link_is_not_a_supplier_binding():
     result = market.mentions(values, intel)
     assert len(result) == 1 and result[0]["supplier"] == "Dealer"
     assert intel["rivals"][0]["category"] == "likely"
+
+
+def test_recurring_lookup_combines_only_distinct_signed_contracts(tmp_path):
+    path = tmp_path / "test.sqlite"
+    db = idx.connect(path)
+    try:
+        row = idx.contract(e.parse(sample()), "44", "77")
+        idx.ingest(db, "77", "44", TODAY, [([row], 0)])
+    finally:
+        db.close()
+    terms = ["датчик температуры", "Автоэвакуатор"]
+    scope, found = market.lookup(path, terms, TODAY, recurring=[market.stems(t) for t in terms])
+    assert len(found) == scope["total"] == scope["hits"] == 1
+    assert found[0]["reg"] == REG and found[0]["explicit"]
+    assert found[0]["lines"][0] == "Поставка датчиков температуры"

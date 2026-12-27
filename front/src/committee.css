@@ -1,0 +1,28 @@
+/* Hallmark · theme: custom · shape: app screen · genre: modern-minimal · material: words · nav: index · signature: revision comparison · surface: absolute */
+/* Hallmark · pre-emit critique: P5 H5 E4 S5 R5 V4 · weakest: long contract clauses. */
+.cm [hidden]{display:none}
+.cm :focus-visible{outline:2px solid var(--color-ink);outline-offset:3px}
+.cm h1,.cm h2,.cm .cluster,.cm .spread,.cm-file>*{min-width:0;overflow-wrap:break-word}
+.cm h1{margin-top:var(--space-sm)}
+.cm .sub,.cm-file,.cm details p,.cm .muted,.cm-delta,.cm-revisions{font-size:var(--text-sm)}
+.cm .sub{display:block;color:var(--ink-2)}
+.cm summary{cursor:pointer;font-weight:650}
+.cm details,.cm .cluster,.cm li,.cm p{margin-block:var(--space-sm)}
+.cm ol,.cm ul{padding-inline-start:var(--space-lg);list-style:revert}
+.cm .cluster,.cm .spread,.cm-revisions{flex-wrap:wrap}
+.cm-revisions{display:flex;gap:var(--space-md);margin-top:var(--space-md)}
+.cm input[type=checkbox]{width:1em;height:1em;accent-color:var(--color-ink)}
+.cm .cm-pair,.cm-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-md)}
+.cm-file,.cm-diff,.cm-delta{border-top:1px solid var(--color-rule);padding-block:var(--space-sm)}
+.cm-file select{max-width:16rem;width:100%}
+.cm-check,.cm-letter{background:var(--tint);padding:var(--space-md);border-radius:var(--radius-sm,8px)}
+.cm-letter{margin-block:var(--space-md);white-space:pre-wrap}
+.cm .fd-form :is(textarea,input,select){min-width:0;max-width:100%}
+.cm-columns{margin-top:var(--space-sm)}
+.cm .cm-diff{margin:0}
+.cm [data-motions]:empty{display:none}
+.cm [data-motions] label{display:block;margin-bottom:var(--space-sm)}
+@media(max-width:42rem){
+ .cm .cm-pair,.cm-columns{grid-template-columns:minmax(0,1fr)}
+ .cm .btn{max-width:100%;white-space:normal;height:auto}
+}

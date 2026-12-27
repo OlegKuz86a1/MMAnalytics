@@ -2,7 +2,7 @@
 # Run on a laptop with the trusted SSH key. This does not publish the app.
 set -euo pipefail
 source "$(dirname "$0")/model-target.sh"
-server=${MMA_MODEL_SSH##*@}
+server=${MMA_APP_SSH##*@}
 host=${1:-$server}
 route=()
 case "$host" in
@@ -21,4 +21,4 @@ echo 'После подключения откройте http://127.0.0.1:15176/
 exec ssh -N "${route[@]}" -o StrictHostKeyChecking=yes \
   -o ForwardAgent=no -o ConnectTimeout=12 -o ExitOnForwardFailure=yes \
   -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
-  -L 127.0.0.1:15176:127.0.0.1:15175 "$MMA_MODEL_SSH"
+  -L 127.0.0.1:15176:127.0.0.1:15176 "$MMA_APP_SSH"

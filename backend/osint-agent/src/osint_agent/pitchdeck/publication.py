@@ -164,9 +164,28 @@ def project(data, base):
     if record := data.get("depth_review"):
         from . import depth_chapters
 
-        depth_chapters.attach(data, memo, record)
-    if audit and audit.get("digest") == fingerprint(indexed(memo)):
+        if not depth_chapters.attach(data, memo, record):
+            record = None
+    audited = audit and audit.get("digest") == fingerprint(indexed(memo))
+    if audited:
         filter_rows(memo, audit["rejected"])
+    if record and "cloud_review" in record:
+        from .. import analysis_profile
+
+        def written(row):
+            return row.get("author") == analysis_profile.CLOUD
+
+        if not audited:
+            filter_rows(memo, {k for k, row in rows(memo) if written(row)})
+        count = sum(any(written(row) for row in ch["lines"]) for ch in memo["chapters"])
+        summary = written(memo.get("lead") or {})
+        memo["cloud_review"] = dict(record["cloud_review"], sections=count, summary=summary)
+        if count or summary:
+            memo["review"] = (
+                f"{memo.get('review', '')} GigaChat 708B подготовила проверенные выводы "
+                f"для {count} из 9 разделов."
+                + (" Общий тезис прошёл сверку." if summary else "")
+            ).strip()
     return memo
 
 
@@ -201,6 +220,9 @@ def filter_rows(memo, blocked):
 
 
 def packet(data, memo, docs):
+    from . import report_schedule
+
+    strict = report_schedule.continuity()
     listings = {}
     origins = {}
     pages = {(doc["name"], p["number"]): p["text"] for doc in docs for p in doc["pages"]}
@@ -230,6 +252,8 @@ def packet(data, memo, docs):
                 limit = 920 if row.get("qualification") else 340
                 snippet = discovery.flatten(str(context))[:limit]
                 refs.append(origins.setdefault(snippet, len(origins) + 1))
+        if strict and not refs and (".lines." in key or ".checks." in key):
+            refused.setdefault(key, "missing_source")
         listings[key] = [keytext[:650], refs[:4]]
     check = data.get("company_check") or {}
     header = dict(
@@ -274,17 +298,15 @@ async def run(client, rec, report, docs, folder, progress):
             )
 
     if docs:
-        report["team_cards"] = await discovery.limited(
-            asyncio.to_thread, team_cards.read, folder / "deck.pdf", docs[0], seconds=28, default=[]
-        )
-        report["chart_totals"] = await discovery.limited(
-            asyncio.to_thread,
-            chart_totals.check,
-            folder / "deck.pdf",
-            docs[0],
-            seconds=28,
-            default=[],
-        )
+        from . import report_schedule
+
+        for key, read in (("team_cards", team_cards.read), ("chart_totals", chart_totals.check)):
+            ready = await report_schedule.source_task(key, str(folder), docs[0])
+            if ready is None:
+                ready = await discovery.limited(
+                    asyncio.to_thread, read, folder / "deck.pdf", docs[0], seconds=28, default=[]
+                )
+            report[key] = ready
     if report.get("research_status", {}).get("publications"):
         from . import project
 
@@ -300,9 +322,14 @@ async def run(client, rec, report, docs, folder, progress):
     if not memo.get("automatic"):
         return
     if isinstance(client, u.LocalTextClient) and chapter_research.current(data):
+        from .. import analysis_profile
         from . import depth_chapters as depth
 
-        if not depth.current(data, memo, prepared):
+        if (
+            not depth.current(data, memo, prepared)
+            or analysis_profile.cloud() != ("cloud_review" in prepared)
+            or (prepared.get("cloud_review") or {}).get("error")
+        ):
             prepared = await depth.prepare(client, rec, docs, data, memo, progress)
         before = deepcopy(memo)
         if not depth.attach(data, memo, prepared) or not depth.current(data, before, prepared):
@@ -310,6 +337,36 @@ async def run(client, rec, report, docs, folder, progress):
         report["depth_review"] = prepared
         data["depth_review"] = prepared
     return await audit_memo(client, data, memo, docs, progress)
+
+
+def criterion_path(data, visible, refused):
+    """Trace gaps without retaining excerpts or adding client data to telemetry."""
+    study = data.get("chapter_research") or {}
+    review = study.get("verification") or {}
+    depth = (data.get("depth_review") or {}).get("chapters") or {}
+    result = {}
+    for chapter in visible["chapters"]:
+        key = chapter["id"]
+        for n, row in enumerate(chapter["checks"]):
+            code = f"{key}.c{n}"
+            if not row.get("missing"):
+                state = "published"
+            elif reason := refused.get(f"{key}.checks.{n}"):
+                state = "final_" + reason
+            elif code in (study.get("cross") or {}).get("conflicts", []):
+                state = "conflict"
+            elif ["check", n] in depth.get(key, {}).get("remove", []):
+                state = "editor_removed"
+            elif code in study.get("approved", {}):
+                state = "filtered"
+            elif code in review.get("accepted", {}):
+                state = "quote_" + review["accepted"][code]
+            elif code in review.get("decisions", {}):
+                state = "draft_" + review["decisions"][code]
+            else:
+                state = review.get("lookup", {}).get(code, "no_proposal")
+            result[code] = state
+    return result
 
 
 async def audit_memo(client, data, memo, docs, progress):
@@ -356,7 +413,26 @@ async def audit_memo(client, data, memo, docs, progress):
         if row.get("text") in unsafe:
             refused.setdefault(key, "repeat")
     visible = filter_rows(deepcopy(memo), refused)
+    if data.get("source_map"):
+        from . import source_mapper
+
+        mapping = (data.get("intelligence") or {}).get("collection") or {}
+        traced = source_mapper.citations(mapping.get("routes", []), visible)
+    else:
+        traced = []
+    from . import report_schedule
+
+    ledger = {}
+    if report_schedule.ledger():
+        from . import fact_ledger, proof_tools
+
+        proof = proof_tools.collect(docs, data.get("company_check") or None, data)
+        ledger = fact_ledger.publish(data, visible, proof, fingerprint(indexed(visible)))
     return dict(
+        **({"ledger": ledger} if ledger else {}),
+        **({"source_trace": traced} if traced else {}),
+        **({"criterion_path": criterion_path(data, visible, refused)}
+           if (data.get("chapter_research") or {}).get("verification", {}).get("lookup") else {}),
         published=fingerprint(indexed(visible)),
         digest=fingerprint(indexed(memo)),
         checked=len(keys),

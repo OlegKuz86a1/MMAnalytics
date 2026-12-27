@@ -6,6 +6,7 @@ import re
 from datetime import date
 from pathlib import Path
 
+from ..research import search_routes
 from . import depth_peers as dp
 from . import discovery as d
 from . import qualification_search as qs
@@ -200,7 +201,9 @@ def shortlist(docs, profile, issuers, offers):
 async def ask(client, task, payload, schema):
     answers = {}
     step = 1 if task in ("review", "narrow") else 4
-    for i in range(0, len(payload), step):
+    from . import review_parallel
+
+    async def inspect_batch(i):
         rows = {k: payload[k] for k in list(payload)[i : i + step]}
         form = d.fields(**dict.fromkeys(rows, schema))
         text = RULES[task] + "\n" + u.pack(rows)
@@ -215,7 +218,11 @@ async def ask(client, task, payload, schema):
             usable=lambda a, rows=rows: isinstance(a, dict) and set(a) == set(rows),
         )
         if isinstance(answer, dict):
-            answers.update({k: v for k, v in answer.items() if k in rows and isinstance(v, dict)})
+            return {k: v for k, v in answer.items() if k in rows and isinstance(v, dict)}
+        return {}
+
+    for part in await review_parallel.independent(range(0, len(payload), step), inspect_batch):
+        answers.update(part)
     return answers
 
 
@@ -624,7 +631,7 @@ async def overlaps(client, findings, cases, profile):
 async def prepare(client, profile, execution, offers, cases, progress):
     if not qs.public_term(profile.get("topic")):
         return {}
-    if not any(d.v.credentials().get(k) for k in ("EXA_API_KEY", "TAVILY_API_KEY")):
+    if not search_routes.web(d.v.credentials()):
         return {}
     progress("Ищем требования заказчиков и реестры допущенных производителей")
     actors = qs.customers(execution)

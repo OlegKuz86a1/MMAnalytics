@@ -726,8 +726,17 @@ async def analyze(rec, docs, report, model, progress, web=None):
         return dict(error="Нет текста для проверки заявлений. Проверьте качество распознавания.")
     progress("Выделяю проверяемые заявления в документах проекта")
     if web is None:
+        async def material():
+            from . import report_schedule
+
+            identity = {k: rec.get(k) for k in ("verification", "_sector", "result")}
+            ready = await report_schedule.source_task("claims", intel.get("topic"), identity)
+            if ready is not None:
+                return ready
+            return await discovery.limited(claim_sources.collect, rec, intel, progress, seconds=100)
+
         web, extra = await asyncio.gather(
-            discovery.limited(claim_sources.collect, rec, intel, progress, seconds=100),
+            material(),
             discovery.limited(extract, pool, model, seconds=45, default=[]),
         )
     else:

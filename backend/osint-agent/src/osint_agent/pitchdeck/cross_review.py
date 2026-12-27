@@ -352,6 +352,12 @@ async def check_scope(client, tools, lines, audit):
         return lines, audit
 
     async def judgments():
+        from . import report_schedule
+
+        if report_schedule.stable() and report_schedule.slots() > 1:
+            return await report_schedule.joined(
+                ask(client, "logic", items, LOGIC), ask(client, "scope", items, SCOPE)
+            )
         logic = await ask(client, "logic", items, LOGIC)
         scope = await ask(client, "scope", items, SCOPE)
         return logic, scope

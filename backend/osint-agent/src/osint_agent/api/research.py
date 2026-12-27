@@ -14,7 +14,7 @@ import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
-from osint_agent import event_log
+from osint_agent import event_log, fund_scope
 from osint_agent.research import independent
 from osint_agent.research import russian as ru
 from osint_agent.research.service import credentials, register_tool, root, run, save, topics
@@ -46,6 +46,19 @@ router = APIRouter(
 )
 jobs = {}
 tasks = set()
+_by_fund = {}
+
+
+def active_jobs():
+    scope = fund_scope.current.get()
+    if scope is None:
+        return jobs
+    return _by_fund.setdefault(scope.repository.root, {})
+
+
+def task_name(rid):
+    scope = fund_scope.current.get()
+    return f"{scope.fund_id}/{rid}" if scope else rid
 
 
 class Start(BaseModel):
@@ -80,7 +93,12 @@ async def catalog(legacy: RegistryMode = False):
             "queries": 34 if topic.inn else topic.queries,
             "versions": [p.stem for p in versions(key)],
             "running": next(
-                (k for k, j in jobs.items() if j["key"] == key and j["state"] == "running"), None
+                (
+                    k
+                    for k, j in active_jobs().items()
+                    if j["key"] == key and j["state"] == "running"
+                ),
+                None,
             ),
             "enabled": os.getenv("MMA_PUBLIC_LIVE") == "1"
             and (legacy or not topic.inn)
@@ -116,7 +134,7 @@ def resolve_product(key):
 
 @event_log.tracked("report.generate", "research.public", project_arg=2)
 async def worker(key, topic, rid, products=None, approved=None):
-    job = jobs[rid]
+    job = active_jobs()[rid]
     try:
         if approved:
             requests, keys, proxy, preview = approved
@@ -227,7 +245,7 @@ async def public_options():
         rospatent=bool(keys.get("ROSPATENT")),
         running={
             job["key"].split("-")[1]: rid
-            for rid, job in jobs.items()
+            for rid, job in active_jobs().items()
             if job["state"] == "running" and job["key"].startswith("tool-")
         },
     )
@@ -270,8 +288,9 @@ async def public_start(
 
 
 def schedule(rid, requested_key, topic, product=None, products=None, approved=None):
-    if rid in jobs:
-        if jobs[rid]["key"] != requested_key:
+    local_jobs = active_jobs()
+    if rid in local_jobs:
+        if local_jobs[rid]["key"] != requested_key:
             raise HTTPException(409, "Номер запроса занят")
         return {"run_id": rid}
     for key in topics():
@@ -286,14 +305,18 @@ def schedule(rid, requested_key, topic, product=None, products=None, approved=No
             ):
                 raise HTTPException(409, "Номер запроса занят")
             return {"run_id": rid}
-    if any(v["state"] == "running" for v in jobs.values()):
+    # The process limit still applies across funds. Never reveal another fund's request.
+    all_jobs = [v for group in (jobs, *_by_fund.values()) for v in group.values()]
+    if any(v["state"] == "running" for v in all_jobs):
         raise HTTPException(429, "Уже идёт исследование")
-    if sum(v["day"] == date.today() for v in jobs.values()) >= 10:
+    if sum(v["day"] == date.today() for v in all_jobs) >= 10:
         raise HTTPException(429, "Лимит запусков процесса на сегодня")
-    jobs[rid] = dict(key=requested_key, state="running", stage="queue", day=date.today())
+    local_jobs[rid] = dict(key=requested_key, state="running", stage="queue", day=date.today())
     event_log.bind_project(rid)
     event_log.emit("report.generate", "research.public", "queued")
-    task = asyncio.create_task(worker(requested_key, topic, rid, products, approved), name=rid)
+    task = asyncio.create_task(
+        worker(requested_key, topic, rid, products, approved), name=task_name(rid)
+    )
     tasks.add(task)
     task.add_done_callback(tasks.discard)
     return {"run_id": rid}
@@ -330,17 +353,25 @@ async def status(rid: uuid.UUID):
             return dict(
                 state="partial", stage="done", report=present(include(json.loads(p.read_text())))
             )
-    if rid.hex in jobs:
-        return jobs[rid.hex]
+    if os.getenv("MMA_FUND_DIRECTORY"):
+        from .transfers import snapshot
+
+        if (saved := snapshot(rid.hex)) is not None:
+            from osint_agent.research.deep import present
+            from osint_agent.research.industry import include
+
+            return dict(state="partial", stage="done", report=present(include(saved)))
+    if rid.hex in active_jobs():
+        return active_jobs()[rid.hex]
     raise HTTPException(404, "Исследование не найдено")
 
 
 @router.post("/{rid}/cancel")
 async def cancel(rid: uuid.UUID):
     for t in tasks:
-        if t.get_name() == rid.hex and not t.done():
+        if t.get_name() == task_name(rid.hex) and rid.hex in active_jobs() and not t.done():
             t.cancel()
-            jobs[rid.hex]["state"] = "cancelled"
+            active_jobs()[rid.hex]["state"] = "cancelled"
             return {"state": "cancelled"}
     raise HTTPException(409, "Запуск уже завершён")
 

@@ -6,7 +6,7 @@
   --space-3xs:2px; --space-2xs:4px; --space-xs:8px; --space-sm:12px; --space-md:16px; --space-lg:24px; --space-xl:40px; --space-2xl:64px; --space-3xl:96px;
   --text-xs:.75rem; --text-sm:.875rem; --text-md:1rem; --text-lg:1.125rem; --text-xl:1.25rem; --text-2xl:1.5rem; --text-3xl:1.875rem; --text-display:2.25rem;
   --ease-out:cubic-bezier(.22,1,.36,1); --dur-micro:120ms; --dur-short:220ms;
-  --font-main:"Manrope"; --font-body:var(--font-main), system-ui, sans-serif; --font-display:var(--font-body);
+  --font-main:Arial, "Liberation Sans", "Manrope"; --font-body:var(--font-main), sans-serif; --font-display:var(--font-body);
   --container:974px; --gutter:clamp(34px,5.25%,96px); --gap:16px; --side:254px;
   --r-xs:4px; --r-sm:6px; --r:8px; --r-lg:10px; --round:100px;
   --snow:#fdfdfd; --ash:#f7f7f8; --smoke:#eeeef0; --cloud:#e2e2e4; --slate:#5e6066; --coal:#161619;
@@ -19,13 +19,13 @@
   --color-accent:#101011; --strong:#29292c; --on:var(--snow); --color-accent-ink:var(--on);
   --color-focus:#343439; --tint:#e7e7ea; --shaded:#f3f3f5; --wave:#51535b;
   --shade:#11111544; --shadow:#11111509; --shadow2:#11111506; --shadow3:#1111151c;
-  --warning:var(--color-ink); --warn-bg:var(--color-paper); --body-weight:500;
+  --warning:var(--color-ink); --warn-bg:var(--color-paper); --body-weight:400; --body-spacing:.175em; --body-size:var(--text-sm);
   --risk-ink:#874637; --risk-paper:#faf1ed; --attention-ink:#805622; --attention-paper:#faf6ec;
   color-scheme:light; accent-color:var(--color-accent)
 }
 :root[data-mode="dark"]{
   --color-paper:var(--night); --color-paper-2:var(--d1); --color-paper-3:var(--d2);
-  --color-ink:#f2f2f3; --ink-2:#dddde0; --color-muted:#b6b6bd; --hint:#ababaf; --body-weight:450;
+  --color-ink:#f2f2f3; --ink-2:#dddde0; --color-muted:#b6b6bd; --hint:#ababaf;
   --color-rule:#38383b; --edge:#49494c; --field-edge:#76767b;
   --color-accent:#f0f0f1; --strong:#dcdce1; --on:#181818; --color-accent-ink:var(--on);
   --color-focus:#e7e7eb; --tint:#343438; --shaded:var(--d2); --wave:#c0c1c6;

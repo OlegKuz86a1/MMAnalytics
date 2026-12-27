@@ -9,6 +9,7 @@ import re
 import sys
 import threading
 from collections import defaultdict
+from contextvars import ContextVar
 from pathlib import Path
 
 from . import checkpoints, discovery, entities, identity_search, team_search
@@ -89,6 +90,39 @@ async def gliner(slides):
             except ProcessLookupError:
                 pass
             await proc.wait()
+
+
+_names = ContextVar("local_names", default=None)
+
+
+def names_key(slides):
+    return checkpoints.digest([(s.number, s.text) for s in slides])
+
+
+def start_names(raws):
+    """The check task inherits this upload's context. A restart simply reads the slides."""
+    slides = [Slide(number=x.number, text=x.text) for x in raws]
+    return _names.set((names_key(slides), asyncio.create_task(asyncio.to_thread(tag, slides))))
+
+
+def tag(slides):
+    with LOCK:
+        return entities.extract_entities(slides)
+
+
+async def names_for(slides):
+    cached = _names.get()
+    if cached and cached[0] == names_key(slides):
+        return [x.model_copy(deep=True) for x in await asyncio.shield(cached[1])]
+    return await asyncio.to_thread(tag, slides)
+
+
+async def finish_names(token):
+    _, task = _names.get()
+    _names.reset(token)
+    if not task.done():
+        task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
 
 
 def native(slides):
@@ -313,10 +347,16 @@ async def analyze(report, model):
         return None
     slides = [Slide(number=p["number"], text=p["text"]) for p in report["slides"]]
 
+    async def read_names():
+        if _names.get() is not None:
+            return [x.model_dump() for x in await names_for(slides)
+                    if x.kind in ("organization", "person")]
+        return await asyncio.to_thread(native, slides)
+
     async def read():
         spans, names = await asyncio.gather(
             discovery.limited(gliner, slides, seconds=90),
-            discovery.limited(asyncio.to_thread, native, slides, seconds=18),
+            discovery.limited(read_names, seconds=18),
         )
         return dict(spans=spans, names=names)
 

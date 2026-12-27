@@ -4,6 +4,7 @@ import asyncio
 import re
 from collections import defaultdict
 
+from ..research import search_routes
 from . import depth_search as search
 from . import discovery as d
 from . import independent_sources as public
@@ -143,7 +144,7 @@ async def search_pages(web, items, *, tasks=None):
     if tasks is None:
         tasks = plan(web, items)
     keys = d.v.credentials()
-    if not tasks or not (keys.get("EXA_API_KEY") or keys.get("TAVILY_API_KEY")):
+    if not tasks or not search_routes.web(keys):
         return {}
     answers = await public.request(tasks, keys)
     found = {}
