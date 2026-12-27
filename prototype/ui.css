@@ -1,5 +1,6 @@
-body{font-weight:var(--body-weight);letter-spacing:-.012em;font-variant-numeric:tabular-nums}
-button,a,input,select,textarea{font:inherit;letter-spacing:inherit;color:inherit}
+body{font-weight:var(--body-weight);letter-spacing:normal;word-spacing:var(--body-spacing);font-variant-numeric:tabular-nums}
+.num,.figure,pre,code,kbd{word-spacing:normal}
+button,a,input,select,textarea{font:inherit;letter-spacing:inherit;word-spacing:inherit;color:inherit}
 button,a{cursor:pointer;display:inline-flex;align-items:center;text-align:left;gap:var(--space-u10);font-weight:600;line-height:1.35;font-size:var(--text-sm);border:none;background:none;text-decoration:none;padding:0;transition:background-color var(--dur-micro),color var(--dur-micro),box-shadow var(--dur-short) var(--ease-out),transform var(--dur-micro)}
 button:disabled{opacity:.55;cursor:not-allowed}
 button:active:not(:disabled),a:active{transform:translateY(1px)}

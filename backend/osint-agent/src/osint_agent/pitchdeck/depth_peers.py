@@ -242,6 +242,50 @@ def project_docs(docs, p):
     return choose(scored, 12)
 
 
+def insight_text(value):
+    """Normalise presentation only. Never remove digits inside a claim or add content."""
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value.split())
+    # Only treat numbering as formatting when there is a sequence of list items.
+    if re.match(r"1[.)]\s+", text) and re.search(r"(?<=[.!?])\s+2[.)]\s+", text):
+        text = re.sub(r"^1[.)]\s+", "", text)
+        text = re.sub(r"(?<=[.!?])\s+2[.)]\s+", " ", text, count=1)
+    return text
+
+
+def supported_insight(text, rows):
+    """Check claims against the cited observations. The local judge assesses meaning."""
+    if not text or d.BAD.search(text) or not rows:
+        return False
+    refs = [dict(quote=r["text"]) for r in rows]
+    # The number checker operates on passages. Keep the whole conclusion for the judge.
+    parts = re.split(r"(?<=[.!?])\s+(?=[А-ЯЁA-Z])", text) if len(text) > 500 else [text]
+    return u.grounded(parts, refs)
+
+
+async def prepare_insight(client, key, text, rows):
+    """Repair accidental language switches locally, preserving every other word and citation."""
+    if not supported_insight(text, rows):
+        return ""
+    proof = " ".join(r["text"] for r in rows)
+    parts = re.split(r"([\u3400-\u9fff]+)", text)
+    missing = {f"word{i}": parts[i] for i in range(1, len(parts), 2) if parts[i] not in proof}
+    if not missing:
+        return text
+    translations = await ask(
+        client, f"translate.{key}", "translate_insertions", dict(text=text, fragments=missing),
+        d.fields(**dict.fromkeys(missing, d.STRING)), 180,
+    )
+    for k in missing:
+        value = translations.get(k)
+        if not isinstance(value, str) or not re.fullmatch(r"[а-яёА-ЯЁ -]+", value.strip()):
+            return ""
+        parts[int(k[4:])] = " " + value.strip() + " "
+    repaired = re.sub(r"\s+([,.!?])", r"\1", " ".join("".join(parts).split()))
+    return repaired if supported_insight(repaired, rows) else ""
+
+
 def text_ok(txt, refs):
     if not isinstance(txt, str) or not 22 <= len(txt) <= 480 or d.BAD.search(txt):
         return False
@@ -326,7 +370,9 @@ async def research(client, docs, web, prior, progress, *, prefix="", suppliers=N
     pair = d.fields(p=d.INT, s=d.INT)
     obj = d.fields(name=d.STRING, text=d.STRING, customer=d.STRING, **dict.fromkeys(AXES, pair))
     check = d.fields(same={"type": "boolean"}, **dict.fromkeys(AXES, {"type": "boolean"}))
-    for start in range(0, len(vendors), 2):
+    from . import report_schedule, review_parallel
+
+    async def compare(start):
         subset = list(vendors)[start : start + 2]
         progress(
             "Сопоставляем условия поставки и реальное применение · "
@@ -353,7 +399,7 @@ async def research(client, docs, web, prior, progress, *, prefix="", suppliers=N
             if x := candidate(out.get(dom), vendors[dom], project, dom, web["topic"]):
                 tests[dom] = x
         if not tests:
-            continue
+            return []
         verdict = await ask(
             client,
             f"{prefix}compare.{start}",
@@ -362,11 +408,10 @@ async def research(client, docs, web, prior, progress, *, prefix="", suppliers=N
             d.fields(**dict.fromkeys(tests, check)),
             560,
         )
-        for k, x in tests.items():
-            if ok := grade(x, verdict.get(k)):
-                found.append(ok)
-    cases = []
-    for i, (tag, refs) in enumerate(papers):
+        return [ok for k, x in tests.items() if (ok := grade(x, verdict.get(k)))]
+
+    async def article(job):
+        i, (tag, refs) = job
         progress(f"Читаем публикацию о применении продукта · {i + 1} из {len(papers)}")
         labels = nameset(web["topic"]) if tag == "project" else [tag]
         out = await ask(
@@ -392,7 +437,7 @@ async def research(client, docs, web, prior, progress, *, prefix="", suppliers=N
             or len(limit) > 220
             or re.search(r"\d|https?:|[\[\]]", limit)
         ):
-            continue
+            return None
         verdict = await ask(
             client,
             f"{prefix}article_check.{i}",
@@ -402,7 +447,27 @@ async def research(client, docs, web, prior, progress, *, prefix="", suppliers=N
             150,
         )
         if verdict.get("accepted") is True:
-            cases.append(dict(subject=tag, text=text, limit=limit, sources=cited))
+            return dict(subject=tag, text=text, limit=limit, sources=cited)
+        return None
+
+    offsets = range(0, len(vendors), 2)
+    if report_schedule.continuity():
+        async def inspect(job):
+            kind, value = job
+            return await (compare(value) if kind == "vendor" else article(value))
+
+        jobs = [("vendor", i) for i in offsets] + [("article", x) for x in enumerate(papers)]
+        rows = await review_parallel.ordered(jobs, inspect)
+        batches, articles = rows[:len(offsets)], rows[len(offsets):]
+    elif report_schedule.compact():
+        batches = await review_parallel.ordered(offsets, compare)
+        articles = await review_parallel.ordered(enumerate(papers), article)
+    else:
+        batches = [await compare(i) for i in offsets]
+        articles = [await article(job) for job in enumerate(papers)]
+    for batch in batches:
+        found.extend(batch)
+    cases = [row for row in articles if row]
     return dict(items=found, cases=cases, domains=list(vendors), papers=len(papers))
 
 
@@ -440,13 +505,15 @@ def contracts(item, extra, profile):
 
 
 async def applications(client, peers, extra, web, progress):
-    found = []
+    from . import review_parallel
+
     if not extra:
-        return found
-    for item in peers["items"]:
+        return []
+
+    async def examine(item):
         refs = contracts(item, extra, web["topic"])
         if not refs:
-            continue
+            return None
         host = item["domain"]
         progress("Сверяем сведения о заказах · " + host)
         scope = dict(domain=host, name=item["name"], product=item["pairs"]["product"][1]["quote"])
@@ -467,7 +534,7 @@ async def applications(client, peers, extra, web, progress):
             or not isinstance(mark, str)
             or len(mark.strip()) < 3
         ):
-            continue
+            return None
         check = ref
         if not re.search("[а-яё]", ref["quote"], re.I):
             clean = re.sub(
@@ -475,7 +542,7 @@ async def applications(client, peers, extra, web, progress):
             ).replace("™", "")
             check = dict(ref, quote=clean)
         if mark not in ref["quote"] or not text_ok(picked.get("text"), [check]):
-            continue
+            return None
         if (
             kind == "delivered"
             and re.search(r"испытани|испытан[а-я]+|пилот", picked["text"], re.I)
@@ -486,11 +553,11 @@ async def applications(client, peers, extra, web, progress):
         if kind == "award" and not re.search(
             r"контракт|выиграл|заключ[её]н|awarded|contract to", ref["quote"], re.I
         ):
-            continue
+            return None
         if kind == "delivered" and not re.search(
             r"поставлен|поставил|внедр[её]н|delivered|installed|deployed", ref["quote"], re.I
         ):
-            continue
+            return None
         accepted = await ask(
             client,
             "order_check." + host,
@@ -500,16 +567,17 @@ async def applications(client, peers, extra, web, progress):
             160,
         )
         if accepted.get("accepted") is True:
-            found.append(
-                dict(
-                    domain=host,
-                    status=kind,
-                    text=picked["text"],
-                    sources=[ref],
-                    supplier=d.deep.publisher(ref["url"]) == host,
-                )
+            return dict(
+                domain=host,
+                status=kind,
+                text=picked["text"],
+                sources=[ref],
+                supplier=d.deep.publisher(ref["url"]) == host,
             )
-    return found
+        return None
+
+    orders = await review_parallel.independent(peers["items"], examine)
+    return [o for o in orders if o]
 
 
 def buyer_segment(text):
@@ -561,6 +629,35 @@ def alternatives(data, old, items):
         if host not in offers or rank(x) <= rank(offers[host]):
             offers[host] = x
     return sorted(offers.values(), key=lambda x: (ranks.index(x["category"]), -len(x["pairs"])))
+
+
+def unconfirmed_offers(data, included):
+    """Separate leads from verified offers. An archived mention never proves a sale."""
+    seen = set(included)
+    intel = data.get("intelligence") or {}
+    archive = intel.get("review_sources") or []
+    profile = (data.get("company_check") or {}).get("profile") or {}
+    for item in (intel.get("commercial") or {}).get("items", []):
+        domain = item.get("domain")
+        ref = item.get("source") or {}
+        url = ref.get("url") or ""
+        quote = ref.get("quote") or ""
+        if (item.get("status") != "review" or not domain or domain in seen
+                or not d.source_url(url) or d.deep.publisher(url) != domain
+                or not 30 <= len(quote) <= 480 or d.BAD.search(quote)
+                or commercial.OFF_TOPIC.search(quote) or domain == profile.get("domain")
+                or any(x.get("state") == "different" for x in item.get("evidence", []))):
+            continue
+        if not any(r.get("kind") == "offer" and r.get("url") == url
+                   and quote in (r.get("quotes") or []) for r in archive):
+            continue
+        seen.add(domain)
+        yield dict(
+            lead_only=True, title=f"Кандидат для проверки · {domain}",
+            text="Нужно сверить назначение продукта и покупателей. "
+                 "Источник пока не подтверждает прямую конкуренцию.",
+            sources=[dict(place=domain, url=url, quote=quote)],
+        )
 
 
 def trial_notices(peers, extra, web):
@@ -641,3 +738,76 @@ def vendor_identity(item, notice):
     if not match or latin(match[1].split()[0]) != label:
         return
     item.update(name=match[1], identity=dict(ref, quote=title))
+
+
+async def grouped(client, prefix, rule, inputs, schema, limit):
+    """Batch independent short drafts. Each section gets a disjoint range of source IDs."""
+    from copy import deepcopy
+
+    from . import report_schedule, review_parallel
+
+    async def single(key):
+        reply = await ask(client, prefix + "." + key, rule, inputs[key], schema, limit)
+        return reply if isinstance(reply, dict) else {}
+
+    keys = list(inputs)
+    if not report_schedule.ledger():
+        return dict(zip(keys, await review_parallel.ordered(keys, single), strict=True))
+    field = "observations" if rule == "interpret" else "evidence"
+    groups = []
+    part = []
+    size = 0
+    for key in keys:
+        chars = len(u.pack(inputs[key]))
+        if part and (len(part) == 3 or size + chars > 23000):
+            groups.append(part)
+            part, size = [], 0
+        part.append(key)
+        size += chars
+    if part:
+        groups.append(part)
+
+    async def prepare(group):
+        if len(group) == 1:
+            return {group[0]: await single(group[0])}
+        data, types, sources = {}, {}, {}
+        serial = 0
+        for key in group:
+            ids = {}
+            for n in inputs[key][field]:
+                serial += 1
+                ids[serial] = n
+            sources[key] = ids
+            data[key] = dict(inputs[key])
+            data[key][field] = {i: inputs[key][field][n] for i, n in ids.items()}
+            types[key] = deepcopy(schema)
+            types[key]["properties"]["refs"]["items"] = dict(d.INT, enum=list(ids))
+        prompt = (
+            RULES[rule] + "\nКаждый раздел независим. Используй только номера его источников. "
+            "Для каждого раздела верни отдельный ответ. Если основания нет, верни пустой "
+            "список refs. Сохрани суммы, периоды и единицы.\n" + u.pack(data)
+        )
+        shape = d.fields(**types)
+        tokens = min(limit * len(group), 1600)
+
+        async def generate():
+            return await u.safe(u.query, client, prompt, shape, tokens)
+
+        result = await checkpoint(
+            "depth." + prefix + "." + ".".join(group), [prompt, shape, tokens], generate,
+            usable=lambda x: isinstance(x, dict) and x.keys() == types.keys(),
+        )
+        mapped = {}
+        for key in group:
+            raw = result.get(key) if isinstance(result, dict) else None
+            refs = raw.get("refs") if isinstance(raw, dict) else None
+            if (not isinstance(refs, list)
+                    or any(type(i) is not int or i not in sources[key] for i in refs)
+                    or len(refs) != len(set(refs))):
+                mapped[key] = await single(key)
+            else:
+                mapped[key] = dict(raw, refs=[sources[key][i] for i in refs])
+        return mapped
+
+    replies = await review_parallel.ordered(groups, prepare)
+    return {k: val for group in replies for k, val in group.items()}

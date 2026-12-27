@@ -46,3 +46,17 @@ test('Имя выгрузки учитывает назначение, пери�
   assert.equal(fileName(raw),'MMA-presentation-АБ-2026-Q3.pptx');
   assert.equal(fileName({...raw,kind:'lp'}),'MMA-lp-АБ-2026-Q3.docx');
 });
+
+test('Загрузка источников доступна до выбора документов',async()=>{
+  const {selectionError}=await import('../src/render/sourceUpload.js');
+  const html=fundIndex({ballot:{title:'Голосование'}},{name:'Тест',id:'t',stage:'ic1',files:[]},[],'ballot');
+  assert.match(html,/Добавить документы/);
+  assert.match(html,/type="file" hidden multiple/);
+  assert.match(html,/ИК1/);
+  const file={name:'Материалы.PDF',size:22*1024**2};
+  assert.equal(selectionError([file],[file]),'');
+  assert.match(selectionError([file],[file,file]),/60 МБ/);
+  assert.match(selectionError([file],Array(6).fill({})),/шести/);
+  assert.match(selectionError([{name:'1.docx',size:26*1024**2}]),/25 МБ/);
+  assert.match(selectionError([{name:'1.exe'}]),/PDF/);
+});

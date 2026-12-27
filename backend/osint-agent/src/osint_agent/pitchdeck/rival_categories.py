@@ -237,19 +237,96 @@ async def enrich(rec, intel, model, progress, docs=None):
     votes = await judge(rec, intel, model, progress)
     result = apply(rec, intel, votes)
     progress("Сверяю поставщиков и номера контрактов с реестрами")
-    procurement = await eis.run(rec, result)
+    from . import report_schedule
+
+    plan = None
+    if report_schedule.unified() and result.get("topic"):
+        async def initial():
+            if report_schedule.stable():
+                prepared = await report_schedule.source_task(
+                    "eis.initial", result["topic"], eis_market.context(rec, result)
+                )
+                if prepared is not None:
+                    return prepared
+            return await discovery.limited(
+                eis_market.prepare_search, rec, result, model, seconds=65
+            )
+
+        procurement, plan = await report_schedule.joined(eis.run(rec, result), initial())
+    else:
+        procurement = await eis.run(rec, result)
     result = finish(rec, intel, votes, procurement)
-    result = await eis_market.enrich(rec, result, model, progress, docs=docs)
+    if (
+        docs and result.get("topic") and report_schedule.overlap_sources()
+        and report_schedule.slots() > 1
+    ):
+        return await parallel_offers(rec, result, model, progress, docs, plan)
+    if plan and plan[0] == eis_market.context(rec, result):
+        result = await eis_market.enrich(rec, result, model, progress, docs=docs, prepared=plan)
+    else:
+        result = await eis_market.enrich(rec, result, model, progress, docs=docs)
     if not docs or not result.get("topic"):
         return result
     from . import commercial, supply
 
     progress("Сверяю предложения для одной группы покупателей")
+    if report_schedule.slots() > 1:
+        offers, orders = await report_schedule.joined(
+            discovery.limited(commercial.enrich, rec, docs, result, model, progress,
+                              seconds=360, default=result),
+            discovery.limited(supply.investigate_orders, rec, docs, result, model, progress,
+                              seconds=600, default=False),
+        )
+        if orders is False:
+            return dict(offers, supply=supply.report([], {"checked_count": 0}))
+        return offers if orders is None else supply.apply(offers, *orders)
     result = await discovery.limited(commercial.enrich, rec, docs, result, model, progress,
                                      seconds=360, default=result)
     fallback = dict(result, supply=supply.report([], {"checked_count": 0}))
     return await discovery.limited(supply.enrich, rec, docs, result, model, progress,
                                    seconds=600, default=fallback)
+
+
+async def parallel_offers(rec, result, model, progress, docs, plan):
+    """Compare offers during procurement research. Keep procurement fields authoritative."""
+    from copy import deepcopy
+
+    from . import commercial, eis_market, report_schedule, supply
+
+    def inputs(intel):
+        keys = ("topic", "topic_en", "rivals", "procurement", "classification")
+        if report_schedule.focused():
+            keys += ("review_sources", "anchor")
+        return {k: deepcopy(intel[k]) for k in keys if k in intel}
+
+    initial = inputs(result)
+    kwargs = {"prepared": plan} if plan and plan[0] == eis_market.context(rec, result) else {}
+
+    async def compare_offers(payload):
+        return await discovery.limited(
+            commercial.enrich, rec, docs, payload, model, progress, seconds=360
+        )
+
+    async with report_schedule.background(compare_offers(deepcopy(initial))) as pending:
+        updated = await eis_market.enrich(rec, result, model, progress, docs=docs, **kwargs)
+
+        async def offers():
+            if inputs(updated) == initial:
+                delta = await pending[0]
+                if delta is not None:
+                    return {**updated, **delta}
+            else:
+                pending[0].cancel()
+            return await compare_offers(updated) or updated
+
+        checked, orders = await report_schedule.joined(
+            offers(),
+            discovery.limited(supply.investigate_orders, rec, docs, updated, model, progress,
+                              seconds=600, default=False),
+        )
+        if orders is False:
+            return dict(checked, supply=supply.report([], {"checked_count": 0}))
+        return checked if orders is None else supply.apply(checked, *orders)
 
 
 def finish(rec, intel, votes, procurement):

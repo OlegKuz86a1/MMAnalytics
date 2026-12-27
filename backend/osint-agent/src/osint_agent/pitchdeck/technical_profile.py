@@ -293,9 +293,12 @@ async def enrich(rec, intel, model, docs, progress, *, defer_match=False):
     market = intel.get("market_contracts") or {}
     topic = intel.get("topic") or ""
     progress("Ищу техническую документацию на сайте компании")
-    web = await discovery.limited(
-        technical_sources.collect, rec.get("verification") or {}, topic, seconds=42
-    )
+    from . import report_schedule
+
+    verification = rec.get("verification") or {}
+    web = await report_schedule.source_task("catalog", topic, verification)
+    if web is None:
+        web = await discovery.limited(technical_sources.collect, verification, topic, seconds=42)
     targets = eis_fit.selection(market) if market.get("entries") else []
     profile = await discovery.limited(
         extract,

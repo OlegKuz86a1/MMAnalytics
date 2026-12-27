@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 import httpx
 
-from ..research import deep
+from ..research import deep, search_routes
 from ..research import industry_reader as reader
 from ..research.memo_sources import source_url
 from . import automatic, identity_roles, identity_web, team_search, verification
@@ -250,7 +250,7 @@ async def origins(report, roles, review, state, keys):
     if (
         not seeds
         and words
-        and keys.get("EXA_API_KEY")
+        and search_routes.corporate(keys)
         and not any(identity_web.REJECT.search(s["text"]) for s in report["slides"])
     ):
         terms = {}
@@ -277,7 +277,7 @@ async def origins(report, roles, review, state, keys):
             async with httpx.AsyncClient(
                 timeout=8, trust_env=False, proxy=verification.search_proxy()
             ) as client:
-                result = await deep.fetch(client, {"EXA_API_KEY": keys["EXA_API_KEY"]}, "ru", query)
+                result = await deep.fetch(client, search_routes.corporate(keys), "ru", query)
             state.leads.extend(x["url"] for x in result.get("items", []) if x.get("url"))
             seeds.extend(urls_for(state.leads, words))
             if seeds:

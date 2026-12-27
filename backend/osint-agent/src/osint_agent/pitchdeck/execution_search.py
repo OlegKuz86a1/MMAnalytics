@@ -96,8 +96,13 @@ def seeds(data, vocab, profile):
 
 
 def local(path, vocab, buyers):
+    return archive_result(path, vocab, buyers)["items"]
+
+
+def archive_result(path, vocab, buyers):
+    """Keep completed matches when one FTS query exhausts the archive budget."""
     if not path.is_file():
-        return []
+        return dict(items=[], complete=False)
     words, extra = vocab
     groups = list(combinations(words, 2))
     if len(words) == 1 and len(words[0]) >= 5:
@@ -107,16 +112,29 @@ def local(path, vocab, buyers):
             groups.extend([*g, w] for w in words if len(w) > 3)
     seen = {}
     stop = time.monotonic() + 7
+    complete = True
+    retried = False
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
         db.set_progress_handler(lambda: int(time.monotonic() > stop), 4000)
         for group in groups[:10]:
             expr = " AND ".join('"' + w + '"' + ("*" if len(w) > 3 else "") for w in group)
-            for (raw,) in db.execute(
-                """SELECT data FROM terms JOIN contracts ON terms.rowid=contracts.id
-                    WHERE terms MATCH ? AND excluded=0 AND signed<=date('now')
-                    ORDER BY bm25(terms,5,2,0),signed DESC LIMIT 50""",
-                ("{title lines} : (" + expr + ")",),
-            ):
+            while True:
+                try:
+                    rows = _ranked(db, expr)
+                    break
+                except sqlite3.OperationalError as exc:
+                    # SQLite error codes are available on Python 3.11 and later.
+                    if getattr(exc, "sqlite_errorcode", None) != 9 and str(exc) != "interrupted":
+                        raise
+                    if retried:
+                        complete = False
+                        break
+                    # Retry only this group on a warm index, once per archive search.
+                    retried = True
+                    stop = time.monotonic() + 3
+            if not complete:
+                break
+            for (raw,) in rows:
                 x = json.loads(raw)
                 points = score(x["subject"], vocab)
                 if not points and not x.get("multiple"):
@@ -130,7 +148,20 @@ def local(path, vocab, buyers):
                         inn=x["inn"],
                         priority=points + 4 * (x["buyer"] in buyers),
                     )
-    return sorted(seen.values(), key=lambda x: (x["priority"], x["date"]), reverse=True)[:8]
+    ranked = sorted(seen.values(), key=lambda x: (x["priority"], x["date"]), reverse=True)
+    return dict(items=ranked[:8], complete=complete)
+
+
+def _ranked(db, expr):
+    # Fetch only the 50 winning documents. Never return an interrupted result set.
+    return db.execute(
+        """SELECT data FROM (
+            SELECT contracts.id AS cid FROM terms JOIN contracts ON terms.rowid=contracts.id
+            WHERE terms MATCH ? AND excluded=0 AND signed<=date('now')
+            ORDER BY bm25(terms,5,2,0),signed DESC,contracts.id LIMIT 50
+        ) AS top_hits CROSS JOIN contracts ON contracts.id=top_hits.cid""",
+        ("{title lines} : (" + expr + ")",),
+    ).fetchall()
 
 
 async def buyer_pages(client, key, seed, vocab):
@@ -226,11 +257,15 @@ async def discover(data, profile):
     buyers = {x["buyer"] for x in anchors}
 
     async def lookup():
-        return await asyncio.to_thread(local, idx.database(), vocab, buyers)
+        return await asyncio.to_thread(archive_result, idx.database(), vocab, buyers)
 
-    archive = await d.limited(
-        checkpoint, "execution.archive", [vocab, sorted(buyers)], lookup, seconds=12, default=[]
-    )
+    async def lookup_checked():
+        return await checkpoint(
+            "execution.archive", [2, vocab, sorted(buyers)], lookup, usable=lambda r: r["complete"]
+        )
+
+    result = await d.limited(lookup_checked, seconds=12, default={})
+    archive = result.get("items", [])
     key = d.v.credentials().get("CHECKO_API_KEY")
     leads = []
     if key and actors:

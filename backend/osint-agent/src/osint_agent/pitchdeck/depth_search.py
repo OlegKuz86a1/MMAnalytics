@@ -5,6 +5,7 @@ import re
 from collections import Counter
 from datetime import date
 
+from ..research import search_routes
 from . import claim_sources, named_peers, peer_review
 from . import discovery as d
 from . import independent_sources as public
@@ -110,7 +111,7 @@ def allowed(hit, p):
 async def gather(rec, report, progress):
     tasks, p = plan(rec, report)
     keys = d.v.credentials()
-    if not tasks or not (keys.get("EXA_API_KEY") or keys.get("TAVILY_API_KEY")):
+    if not tasks or not search_routes.web(keys):
         return {}
     progress("Ищем материалы заказчиков, поставщиков и отраслевые исследования")
 

@@ -52,6 +52,28 @@ def clean(value, n=80):
     return " ".join(re.sub(r"[^А-Яа-яЁёA-Za-z0-9 -]", " ", value or "").split())[:n].strip()
 
 
+def registry_domains(raw):
+    """Check all sites listed on the company card, not just the first URL."""
+    sites = (raw.get("Контакты") or {}).get("ВебСайт") or ""
+    if isinstance(sites, str):
+        sites = re.split(r"[\s,;]+", sites)
+    if not isinstance(sites, list):
+        return []
+    hosts = []
+    for site in sites:
+        if not isinstance(site, str):
+            continue
+        try:
+            url = urlsplit(site if "://" in site else "//" + site)
+        except ValueError:
+            continue
+        if url.hostname and not url.username:
+            host = url.hostname.removeprefix("www.").rstrip(".")
+            if host not in deep.SKIP and source_url("https://" + host + "/") and host not in hosts:
+                hosts.append(host)
+    return hosts
+
+
 def identify(inn, payload):
     d = payload.get("data") or {}
     if not legal(inn) or d.get("ИНН") != inn or not d.get("ОГРН"):
@@ -59,10 +81,8 @@ def identify(inn, payload):
     if (d.get("Статус") or {}).get("Код") != "001":
         raise IdentityError("Действующая организация не подтверждена. Проверьте статус в реестре.")
     name = d.get("НаимСокр") or d.get("НаимПолн") or ""
-    site = (d.get("Контакты") or {}).get("ВебСайт") or ""
-    domain = urlsplit(site if "://" in site else "//" + site).hostname or ""
-    if not source_url("https://" + domain + "/") or domain in deep.SKIP:
-        domain = ""
+    domains = registry_domains(d)
+    domain = domains[0] if domains else ""
     okved = d.get("ОКВЭД") or {}
     return dict(
         inn=inn,

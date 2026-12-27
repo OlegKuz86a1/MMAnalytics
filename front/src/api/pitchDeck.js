@@ -1,9 +1,10 @@
+import {fundPrefix} from './fundScope.js';
 /**
  * Pitch deck analysis API (/api/v1/pitchdeck).
  * Decks are processed by a local model only; see backend pitchdeck package.
  */
 
-const DEFAULT_API = 'http://localhost:8000';
+const DEFAULT_API = 'http://localhost:8000'+fundPrefix;
 
 async function readJson(res) {
   let body = null;

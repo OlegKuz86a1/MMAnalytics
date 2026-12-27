@@ -336,7 +336,17 @@ async def search(rec, intel, model, progress, path=None):
     prompt = PLAN + description + json.dumps(data, ensure_ascii=False)
     schema = discovery.rows(id={"type": "integer", "enum": list(evidence)}, phrase=discovery.STRING)
     schema["properties"]["items"]["maxItems"] = 10
-    answer = await market.ask(model, prompt, schema)
+    from . import report_schedule
+    from .checkpoints import checkpoint
+
+    if report_schedule.stable():
+        answer = await checkpoint(
+            "eis.reverse.terms", [prompt, schema, evidence],
+            lambda: market.ask(model, prompt, schema), reusable=True,
+            usable=lambda x: bool(queries(x, evidence)),
+        )
+    else:
+        answer = await market.ask(model, prompt, schema)
     plan = queries(answer, evidence, intel["topic"])
     if not plan:
         return dict(base, reverse=dict(error="Модель не вернула запросы с привязкой к профилю."))

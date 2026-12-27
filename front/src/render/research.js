@@ -1,3 +1,4 @@
+import {fundPrefix} from '../api/fundScope.js';
 const escape = text => String(text ?? '').replace(/[&<>"']/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
 function link(url, label) {
@@ -439,7 +440,7 @@ export function researchTab() {
   return '<div class="rs" id="research"><h1>Исследования</h1><p>Загружаю список открытых тем…</p></div>';
 }
 export async function researchRequest(path='',params={},timeout=12000){
-  const base=(import.meta.env?.VITE_RESEARCH_API || 'http://localhost:8000')+'/api/v2/research';
+  const base=(import.meta.env?.VITE_RESEARCH_API || 'http://localhost:8000')+fundPrefix+'/api/v2/research';
   const response=await fetch(base+path,{...params,signal:AbortSignal.timeout(timeout)});
   const body=await response.json();
   if(!response.ok) throw new Error(typeof body.detail==='string'?body.detail:'Запрос не выполнен');

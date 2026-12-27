@@ -4,6 +4,7 @@ from typing import Any
 
 import httpx
 
+from osint_agent import analysis_profile as profile
 from osint_agent.config import settings
 from osint_agent.connectors.base import BaseConnector
 from osint_agent.connectors.egrul import validate_inn
@@ -40,6 +41,8 @@ class CheckoConnector(BaseConnector):
         if not isinstance(inn, str) or not inn.isascii() or not validate_inn(inn):
             return self._error("Некорректный ИНН")
         inn = inn.replace(" ", "").replace("-", "")
+        if profile.cloud() and len(inn) != 10:
+            return self._error("Поиск по личным данным отключён.")
         if query_type == "counterparty_reliability":
             method = "reliability"
         elif query_type == "person_legal":
@@ -167,6 +170,10 @@ class CheckoConnector(BaseConnector):
         by = str(params.get("by") or "name")
         obj = str(params.get("obj") or "org")
         search_query = str(params.get("query") or "").strip()
+        if profile.cloud() and (
+            by != "name" or obj != "org" or profile.blocked_query(search_query)
+        ):
+            return self._error("Поиск по личным данным отключён.")
         if by not in SEARCH_BY:
             return self._error("Некорректный тип поиска")
         if obj not in ("org", "ent"):

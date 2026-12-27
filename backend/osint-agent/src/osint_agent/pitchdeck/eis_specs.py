@@ -46,7 +46,9 @@ def references(root):
         desc = idx.field(node, "description", "docDescription")
         if not name or eis_files.priority(name, desc) >= 9:
             continue
-        url = re.sub(r"^http://zakupki\.gov\.ru/", "https://zakupki.gov.ru/", idx.field(node, "url"))
+        url = re.sub(
+            r"^http://zakupki\.gov\.ru/", "https://zakupki.gov.ru/", idx.field(node, "url")
+        )
         if FILE.fullmatch(url):
             refs.append((name[:240], url))
     return sorted(dict.fromkeys(refs), key=lambda ref: eis_files.priority(ref[0]))
@@ -292,15 +294,16 @@ async def analyze(market, model, description, progress):
 
 
 async def interpret(stats, rows, results, description, model):
+    from . import review_parallel
     from .eis_market import ask
 
-    pending = []
-    for row, result in zip(rows, results, strict=True):
+    async def inspect(job):
+        row, result = job
         row.pop("spec", None)
         row.pop("spec_unavailable", None)
         if not result:
             row["spec_unavailable"] = True
-            continue
+            return None
         stats["read"] += 1
         lines = candidates(result, row)
         data = dict(subject=row["quote"], lines=dict(enumerate([s for p, s in lines], 1)))
@@ -309,7 +312,10 @@ async def interpret(stats, rows, results, description, model):
             PROMPT + description + json.dumps(data, ensure_ascii=False),
             discovery.rows(line=discovery.INT, type={"type": "string", "enum": list(TITLES)}),
         )
-        pending.append((row, dict(row, spec=extract(result, lines, answer))))
+        return row, dict(row, spec=extract(result, lines, answer))
+
+    scans = await review_parallel.independent(zip(rows, results, strict=True), inspect)
+    pending = [x for x in scans if x]
     await validate({"entries": [copy for _, copy in pending], "specs": stats}, model)
     for row, checked in pending:
         row["spec"] = checked["spec"]
@@ -395,7 +401,9 @@ async def validate(market, model):
             for f in spec["facts"]:
                 pairs.append((row, f))
             spec["facts"] = []
-    for offset in range(0, len(pairs), 8):
+    from . import review_parallel
+
+    async def check(offset):
         batch = pairs[offset : offset + 8]
         payload = {n: [r["quote"], f["quote"]] for n, (r, f) in enumerate(batch, 1)}
         votes = keyed(
@@ -406,6 +414,9 @@ async def validate(market, model):
             ),
             len(batch),
         )
+        return batch, votes
+
+    for batch, votes in await review_parallel.independent(range(0, len(pairs), 8), check):
         for n, (row, fact) in enumerate(batch, 1):
             warning = numeric_difference(row["quote"], fact["quote"])
             if warning:

@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from ..pitchdeck import company_knowledge, documents, workflow
 from ..pitchdeck import project_form as form
+from ..research import search_routes
 from ..research.service import root, topics
 from . import pitchdeck
 from .documents import busy
@@ -15,12 +16,16 @@ router = APIRouter(prefix="/api/v1/pitchdeck/projects", tags=["workspace"])
 @router.get("/settings")
 def profile():
     keys = pitchdeck.v.credentials()
+    search = pitchdeck.v.configured_search()
     return dict(
         methodology=form.methodology().version,
         sections=len(form.FORM),
         questions=len(form.QUESTIONS),
         auto=pitchdeck.auto_enabled(),
-        providers={name: bool(keys[name + "_API_KEY"]) for name in ("CHECKO", "EXA", "TAVILY")},
+        providers={
+            "CHECKO": bool(keys["CHECKO_API_KEY"]), **{k.upper(): v for k, v in search.items()}
+        },
+        search_default=search_routes.mode(),
     )
 
 

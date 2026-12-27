@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 
+from osint_agent import analysis_profile as profile
 from osint_agent.market.providers.base import (
     BaseProvider,
     DocumentResult,
@@ -118,6 +119,11 @@ class TavilySearchProvider(BaseProvider):
                 error_code="not_configured",
             )
         q = query.strip()
+        if profile.blocked_query(q):
+            return SearchPage(
+                items=[], status=SourceStatus.empty,
+                message="Запрос содержит личные данные.", source=self.name,
+            )
         if not q:
             return SearchPage(items=[], status=SourceStatus.empty, message="Пустой запрос", source=self.name)
         if budget <= 0:

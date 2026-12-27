@@ -9,6 +9,7 @@ from difflib import SequenceMatcher
 
 import httpx
 
+from ..research import search_routes
 from . import automatic, commercial, eis_market, supply_eis, supply_search, verification
 from . import discovery as ds
 from .independent_sources import request
@@ -95,29 +96,81 @@ def trial(text):
     return bool(re.search(r"испытани|опытно[- ]промышлен|пилотн|\bОПИ\b|апробац", text, re.I))
 
 
-async def review(model, docs, terms, rows):
+def ballot(items):
+    schema = {}
+    for i, (row, lines) in enumerate(items, 1):
+        choices = ["other"]
+        for n in range(len(lines) + 1):
+            choices.extend((f"near:{n}", f"exact:{n}"))
+            if row["принято"]:
+                choices.append(f"accepted:{n}")
+        schema[str(i)] = {"type": "string", "enum": choices}
+    return ds.fields(**schema)
+
+
+def decode_ballot(raw, schema):
+    result = {}
+    for key, rule in schema["properties"].items():
+        value = raw.get(key) if isinstance(raw, dict) else None
+        if value not in rule["enum"]:
+            continue
+        kind, _, number = value.partition(":")
+        result[int(key)] = dict(
+            match="exact" if kind == "accepted" else kind,
+            line=int(number or 0), delivery=kind == "accepted",
+        )
+    return result
+
+
+async def review(model, docs, terms, rows, *, diagnostics=None):
     base = context(docs, terms[0])
     stems = supply_search.groups(terms)
     approved = []
-    for start in range(0, len(rows), 8):
-        batch = rows[start : start + 8]
+    from . import report_schedule, review_parallel
+
+    compact = report_schedule.focused()
+    width = 12 if report_schedule.ledger() else 8
+
+    async def verify_batch(start):
+        batch = rows[start : start + width]
         items = [materials(x, stems) for x in batch]
         data = dict(project=base, items={j + 1: x[0] for j, x in enumerate(items)})
 
         async def vote(instruction):
+            if compact:
+                schema = ballot(items)
+                rule = (
+                    "\nВерни по одной строке на каждый номер. other означает иной предмет. "
+                    "near:1 или exact:1 означает степень совпадения и номер строки задания, "
+                    "0 после двоеточия означает отсутствие строки. Только при наличии акта "
+                    "с точным совпадением принятой позиции выбери accepted вместо exact.\n"
+                )
+                raw = await eis_market.ask(
+                    model, instruction + rule + json.dumps(data, ensure_ascii=False), schema
+                )
+                return decode_ballot(raw, schema)
             raw = await eis_market.ask(
                 model, instruction + "\n" + json.dumps(data, ensure_ascii=False), SCHEMA
             )
             return eis_market.keyed(raw, len(batch))
 
-        first = await vote(MATCH)
-        if not first:
-            continue
-        second = await vote(AUDIT)
+        if compact and report_schedule.slots() > 1:
+            first, second = await report_schedule.joined(vote(MATCH), vote(AUDIT))
+        else:
+            first = await vote(MATCH)
+            second = await vote(AUDIT) if first else {}
+        matches = []
         for j, r in enumerate(batch, 1):
             result = resolve(r, items[j - 1][1], first.get(j), second.get(j))
             if result:
-                approved.append(result)
+                matches.append(result)
+            elif diagnostics is not None:
+                cause = "disputed" if j in first and j in second else "missing_vote"
+                diagnostics[cause] = diagnostics.get(cause, 0) + 1
+        return matches
+
+    for matches in await review_parallel.ordered(range(0, len(rows), width), verify_batch):
+        approved.extend(matches)
     return approved
 
 
@@ -544,18 +597,39 @@ def apply(intel, reviewed, rows, stats):
     return result
 
 
-async def discover(intel, terms, keys):
-    local = await ds.limited(asyncio.to_thread, supply_search.archive, terms, seconds=15)
-    online = keys.get("TAVILY_API_KEY") or keys.get("EXA_API_KEY")
-    results = (
-        await ds.limited(request, supply_search.queries(terms), keys, seconds=40, default=[])
-        if online
-        else []
-    )
+async def source_material(terms, keys):
+    from . import report_schedule
+
+    async def archive():
+        return await ds.limited(asyncio.to_thread, supply_search.archive, terms, seconds=15)
+
+    async def web():
+        if not search_routes.web(keys):
+            return []
+        return await ds.limited(request, supply_search.queries(terms), keys, seconds=40, default=[])
+
+    if report_schedule.compact():
+        local, results = await report_schedule.joined(archive(), web())
+    else:
+        local, results = await archive(), await web()
     numbers, urls = supply_search.select(results, terms)
     pages = await ds.limited(supply_search.read, urls, seconds=55, default=[])
     more, hits = await asyncio.to_thread(supply_search.mentions, pages, terms)
-    plan = supply_search.pointers(intel, local or [], list(dict.fromkeys(numbers + more)))
+    return local, results, pages, hits, list(dict.fromkeys(numbers + more))
+
+
+async def prepare_sources(topic, docs, model):
+    base = await supply_search.phrases(model, topic)
+    if not base:
+        return [], None
+    terms = supply_search.expand(topic, docs, base)
+    return terms, await source_material(terms, verification.credentials())
+
+
+async def discover(intel, terms, keys, prepared=None):
+    # The final contract list depends on the later procurement and EIS-223 checks.
+    local, results, pages, hits, numbers = prepared or await source_material(terms, keys)
+    plan = supply_search.pointers(intel, local or [], numbers)
     token = (os.getenv("MMA_DECK_EIS_TOKEN") or os.getenv("EIS_TOKEN") or "").strip()
     registry = await supply_eis.fetch(plan, token, keys.get("CHECKO_API_KEY"))
     stats = dict(
@@ -568,22 +642,38 @@ async def discover(intel, terms, keys):
     return evidence(intel, registry, hits, terms), stats
 
 
-async def enrich(rec, docs, intel, model, progress):
+async def investigate_orders(rec, docs, intel, model, progress):
     topic = intel.get("topic")
     if not docs or not topic:
-        return intel
+        return None
     progress("Ищу договоры, технические задания и документы о приёмке")
-    base = await supply_search.phrases(model, topic)
-    if not base:
-        return intel
-    terms = supply_search.expand(topic, docs, base)
+    from . import report_schedule, review_parallel
+
+    early = await report_schedule.source_task("orders", topic, docs)
     keys = verification.credentials()
-    entries, stats = await discover(intel, terms, keys)
+    if early is not None:
+        terms, material = early
+        if not terms:
+            return None
+        entries, stats = await discover(intel, terms, keys, prepared=material)
+    else:
+        base = await supply_search.phrases(model, topic)
+        if not base:
+            return None
+        terms = supply_search.expand(topic, docs, base)
+        entries, stats = await discover(intel, terms, keys)
     progress("Сравниваю предмет закупки и требования заказчика с продуктом")
-    reviewed = await review(model, docs, terms, entries)
+    if report_schedule.stable():
+        diagnostics = dict(entries=len(entries), source_partial=stats["partial"])
+        reviewed = await review(model, docs, terms, entries, diagnostics=diagnostics)
+        stats["review_counts"] = diagnostics
+    else:
+        reviewed = await review(model, docs, terms, entries)
     rows = shortlist(reviewed)
     own = ((rec.get("verification") or {}).get("profile") or {}).get("inn")
+
     seen = set()
+    selected = []
     for x in rows:
         if (
             not x.get("inn")
@@ -591,13 +681,27 @@ async def enrich(rec, docs, intel, model, progress):
             or x["inn"] in seen
             or len(seen) >= 2
             or not keys.get("CHECKO_API_KEY")
-            or not (keys.get("TAVILY_API_KEY") or keys.get("EXA_API_KEY"))
+            or not search_routes.web(keys)
         ):
             continue
         seen.add(x["inn"])
+        selected.append(x)
+
+    async def compare(x):
         progress("Проверяю примеры внедрений у поставщиков из ЕИС")
         if proof := await ds.limited(investigate, x, docs, terms, model, keys, seconds=100):
             x["proof"] = proof
+
+    if report_schedule.compact():
+        await review_parallel.ordered(selected, compare)
+    else:
+        for x in selected:
+            await compare(x)
     stats.update(checked_count=len(reviewed), specs=sum(bool(r.get("spec")) for r in entries))
     stats["partial"] |= len(reviewed) < len(entries)
-    return apply(intel, reviewed, rows, stats)
+    return reviewed, rows, stats
+
+
+async def enrich(rec, docs, intel, model, progress):
+    result = await investigate_orders(rec, docs, intel, model, progress)
+    return intel if result is None else apply(intel, *result)

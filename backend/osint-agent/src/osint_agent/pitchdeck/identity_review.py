@@ -1,5 +1,6 @@
 """Private, slide-bound legal evidence. An analyst decision never changes raw registry data."""
 
+import time
 from dataclasses import asdict
 from datetime import date, datetime, timezone
 
@@ -62,6 +63,8 @@ def consistent(report, snapshot):
     if any(any(automatic.identifiers(page["text"])) for page in report["slides"]):
         return False
     c = snapshot["candidates"][0]
+    if c.get("name_only"):
+        return False
     if c.get("owner_pages"):
         return bool(
             c.get("public_id") and c.get("legal_url") and c.get("registry_site")
@@ -176,7 +179,10 @@ async def select(report, keys, model):
             not hits
             and not has_id
             and review.get("active")
-            and (conflict or (partial and not role_match.corroborated_cover(report, identity)))
+            and (conflict or (
+                partial and not review.get("printed_identity")
+                and not role_match.corroborated_cover(report, identity)
+            ))
         ):
             result = dict(message="Сверка с Чеко не завершена. Проверьте юрлицо.")
             review = {}
@@ -220,7 +226,9 @@ async def select(report, keys, model):
             return dict(binding=asdict(linked), review=proof)
     if review.get("recommendation") not in {x["inn"] for x in existing}:
         review["recommendation"] = ""
-    if existing and not review["group"]:
+    if len(existing) == 1 and existing[0].get("name_only"):
+        result["message"] = "В Чеко совпало название. Связь с проектом требует проверки."
+    elif existing and not review["group"]:
         result["message"] = "Нашли возможные юрлица. Проверьте получателя инвестиций."
     elif not existing and partial and not review.get("cautions"):
         result["message"] = "Данных Чеко недостаточно для однозначного выбора юрлица."
@@ -238,6 +246,26 @@ async def _select_registry(report, keys, model):
     foreign = identity_web.foreign_name(
         dict(brand="", text=identity_search.pages(report))
     )
+    trace = {}
+    if not foreign and not group and not hits and keys.get("CHECKO_API_KEY"):
+        from . import printed_identity
+
+        hint = report.get("_identity_hint") or {}
+        if (
+            hint.get("printed_check", {}).get("result") == "verified"
+            and hint.get("input_hash") == identity_probe.input_hash(report, model)
+            and 0 <= time.time() - hint["created"] < 900
+            and printed_identity.lead(report)
+        ):
+            trace = hint["printed_check"]
+            match = automatic.Binding(**hint["binding"])
+        else:
+            match = await discovery.limited(
+                printed_identity.resolve, report, keys["CHECKO_API_KEY"], trace, seconds=25
+            )
+        if match:
+            review = dict(verified(report, match), printed_identity=True, printed_check=trace)
+            return dict(binding=asdict(match), review=review)
     if not foreign and not group and not hits and model is not None:
         matched = await discovery.limited(
             identity_probe.select, report, keys["CHECKO_API_KEY"], model, seconds=35
@@ -263,6 +291,8 @@ async def _select_registry(report, keys, model):
     if not result and not bound:
         return dict(message="Сверка с реестром прервалась. Повторите проверку позже.")
     snapshot, records = result or (dict(candidates=[], incomplete=True), {})
+    if trace:
+        snapshot["printed_check"] = trace
     if group and (snapshot["candidates"] or bound):
         review = bound["review"] if bound else snapshot
         review["group_finance"] = await discovery.limited(
@@ -303,7 +333,9 @@ async def _select_registry(report, keys, model):
         if c.get("owner_pages"):
             proof["product_url"] = c["product_url"]
         return dict(binding=asdict(binding), review=proof)
-    if snapshot["candidates"]:
+    if len(snapshot["candidates"]) == 1 and snapshot["candidates"][0].get("name_only"):
+        message = "В Чеко совпало название. Связь компании с проектом пока не подтверждена."
+    elif snapshot["candidates"]:
         message = (
             "Установлены связи компаний группы. Уточните получателя инвестиций."
             if snapshot["group"] and any(c["members"] for c in snapshot["candidates"])
@@ -327,6 +359,8 @@ async def _select_registry(report, keys, model):
         )
     elif snapshot.get("group"):
         message = "В презентации указана группа компаний. Получатель инвестиций не подтверждён."
+    elif snapshot.get("exact_hits") == 1:
+        message = "В Чеко найдено одно точное название. Реквизиты компании требуют сверки."
     elif snapshot.get("overflow"):
         message = "Слишком много одноимённых организаций. Данных для выбора юрлица недостаточно."
     elif snapshot["incomplete"]:
@@ -356,6 +390,53 @@ def current(folder, report, check):
     return review
 
 
+def group_founder_note(report, review, filename):
+    """Report a registry link, never infer an investment recipient from ownership."""
+    data = review.get("group_finance") or {}
+    brand = identity_web.root(review.get("brand") or "")
+    companies = data.get("companies") or {}
+    if not review.get("group") or not companies or len(brand) < 3 or not report.get("slides"):
+        return
+    pages = identity_search.group_pages(report)
+    if not pages:
+        return
+    owners = {}
+    seen = {row["inn"] for row in review.get("candidates", [])}
+    for row in review.get("candidates", []):
+        child = companies.get(row["inn"])
+        if not child or row.get("later") or row.get("name_only"):
+            continue
+        if child["ogrn"] != row.get("ogrn") or child["inn"] != row["inn"]:
+            continue
+        matched = [n for n in row.get("slides", []) if n in pages
+                   and identity_search.mentions(pages[n], child["company"])]
+        if not matched:
+            continue
+        for edge in child["links"]:
+            parent = companies.get(edge["parent"])
+            if not parent or parent["inn"] == child["inn"]:
+                continue
+            if identity_web.root(parent["company"]) == brand:
+                owners.setdefault(parent["inn"], {})[child["inn"]] = matched
+    if len(owners) != 1:
+        return
+    inn, members = next(iter(owners.items()))
+    if inn in seen or len(members) < 2:
+        return
+    parent = companies[inn]
+    numbers = sorted({n for group in members.values() for n in group})
+    refs = [dict(file=filename, part=n, place=f"Слайд {n}") for n in numbers]
+    for card in [parent, *(companies[k] for k in sorted(members))]:
+        refs.append(dict(url=card["url"], place="Чеко · " + card["company"]))
+    return dict(
+        company=parent["company"],
+        text=(f"ИНН {inn}. В Чеко организация указана среди учредителей компаний "
+              f"со схемы группы ({len(members)}). "
+              "Участие в капитале не подтверждает, кто получит инвестиции."),
+        sources=refs,
+    )
+
+
 def view(folder, report, check, summary):
     summary.pop("group_finance", None)
     review = current(folder, report, check)
@@ -381,6 +462,8 @@ def view(folder, report, check, summary):
         ]
         return
     notes = []
+    if founder := group_founder_note(report, review, summary.get("name", "")):
+        notes.append(founder)
     for item in review.get("cautions", []):
         status = item["status"]
         if item.get("status_date"):

@@ -1,6 +1,7 @@
 """Independent comparisons need both the project material and an external source."""
 
 from ..editorial import for_reader
+from . import review_parallel
 from . import underwriting as u
 from .discovery import fields
 
@@ -11,12 +12,19 @@ async def compare(client, studies, data, rows):
     pools = {}
     for key in studies["chapters"]:
         pool = ch.sources(key, data, rows, studies["search"])
+        from . import report_schedule
+
+        if report_schedule.stable() and "comparison" in ch.approved(
+            key, pool, studies["chapters"][key]
+        ):
+            continue
         primary = [i for i, x in pool.items() if x["kind"] == "deck"][:3]
         other = [i for i, x in pool.items() if x["kind"] != "deck"]
         other.sort(key=lambda i: pool[i]["status"] != "publication")
         if primary and other:
             pools[key] = {i: pool[i] for i in [*primary, *other[:5]]}
-    for start in range(0, len(pools), 3):
+
+    async def batch(start):
         group = list(pools)[start : start + 3]
         tasks = {
             k: dict(
@@ -30,7 +38,7 @@ async def compare(client, studies, data, rows):
             u.query, client, prompt, fields(**dict.fromkeys(group, ch.ENTRY)), 1200
         )
         if not isinstance(draft, dict):
-            continue
+            return
         tests = {}
         for k in group:
             line = ch.validate(draft.get(k), pools[k])
@@ -61,6 +69,8 @@ async def compare(client, studies, data, rows):
                 accepted={"comparison": isinstance(verdicts, dict) and verdicts.get(k) is True},
             )
 
+    await review_parallel.independent(range(0, len(pools), 3), batch)
+
 
 async def conclusions(client, studies, data, rows):
     """Keep authoring separate from approval and never ask the writer for its own score."""
@@ -87,7 +97,8 @@ async def conclusions(client, studies, data, rows):
         tasks[k] = dict(
             question=ch.TOPICS[k]["task"], excerpts={i: pool[i]["text"][:1450] for i in ids}
         )
-    for start in range(0, len(tasks), 3):
+
+    async def batch(start):
         group = {k: tasks[k] for k in list(tasks)[start : start + 3]}
         out = await u.safe(
             u.query,
@@ -97,7 +108,7 @@ async def conclusions(client, studies, data, rows):
             960,
         )
         if not isinstance(out, dict):
-            continue
+            return
         drafts = {}
         for k, t in group.items():
             text = out.get(k)
@@ -108,7 +119,7 @@ async def conclusions(client, studies, data, rows):
             if draft:
                 drafts[k] = dict(t, text=text)
         if not drafts:
-            continue
+            return
         verdict = await u.safe(
             u.query,
             client,
@@ -124,6 +135,8 @@ async def conclusions(client, studies, data, rows):
                 draft={"position": dict(text=text, refs=list(x["excerpts"]))},
                 accepted={"position": isinstance(verdict, dict) and verdict.get(k) is True},
             )
+
+    await review_parallel.independent(range(0, len(tasks), 3), batch)
 
 
 async def context(client, studies, data, rows):
@@ -149,14 +162,15 @@ async def context(client, studies, data, rows):
                 publications=refs,
             )
             pools[k] = (selected, pool)
-    for start in range(0, len(tasks), 3):
+
+    async def batch(start):
         group = {k: tasks[k] for k in list(tasks)[start : start + 3]}
         schema = fields(**{k: fields(source=ch.INT, text=ch.STRING) for k in group})
         draft = await u.safe(
             u.query, client, for_reader(ch.RULES["peer"]) + "\n" + u.pack(group), schema, 840
         )
         if not isinstance(draft, dict):
-            continue
+            return
         tests = {}
         for k, t in group.items():
             raw = draft.get(k)
@@ -175,7 +189,7 @@ async def context(client, studies, data, rows):
                     text=line["text"],
                 )
         if not tests:
-            continue
+            return
         verdict = await u.safe(
             u.query,
             client,
@@ -190,3 +204,5 @@ async def context(client, studies, data, rows):
                 draft={"comparison": dict(text=t["text"], refs=[selected, draft[k]["source"]])},
                 accepted={"comparison": isinstance(verdict, dict) and verdict.get(k) is True},
             )
+
+    await review_parallel.independent(range(0, len(tasks), 3), batch)

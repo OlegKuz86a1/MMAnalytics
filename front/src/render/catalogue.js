@@ -1,3 +1,4 @@
+import {managesFunds} from '../api/fundScope.js';
 import {projectRequest} from '../api/documents.js';
 import {deleteAnalysis} from '../api/pitchDeck.js';
 
@@ -43,6 +44,7 @@ function row(p,icon){
     <a class="project-count" href="${href}/documents" aria-label="Документы · ${esc(title)}">${icon('paperclip',16)} ${Number(p.file_count)}</a>
     <span class="project-status" data-stage="${stage}"><b>${icon(stage==='done'?'check-circle':active(p)?'clock':'warning-circle',16)}${esc(label[stage])}</b><small>${esc(info)}</small></span>
     <div class="project-open">${p.brief_version?`<a class="btn" href="${href}/report" aria-label="Отчёт по проекту ${esc(title)}">Отчёт ${icon('caret-right',13)}</a>`:`<a class="btn" href="${href}">Открыть</a>`}
+      ${managesFunds()&&!active(p)?`<a class="icon" title="Перенести проект" aria-label="Перенести проект ${esc(title)}" href="#settings/transfer/project-${encodeURIComponent(p.id)}">${icon('folder-simple',16)}</a>`:''}
       <button type="button" class="icon" title="Удалить проект" aria-label="Удалить проект ${esc(title)}" data-remove="${esc(p.id)}" ${active(p)?'disabled':''}>${icon('trash',15)}</button>
     </div>
   </li>`;

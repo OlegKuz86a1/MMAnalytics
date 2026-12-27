@@ -7,7 +7,7 @@ from datetime import date
 
 import httpx
 
-from ..research import deep, industry_reader
+from ..research import deep, industry_reader, search_routes
 from . import eis_makers, technical_sources, verification
 from .intelligence import domain
 
@@ -162,7 +162,7 @@ def plan(rec, intel, matrix):
 async def collect(rec, intel, matrix, progress):
     sites, jobs = plan(rec, intel, matrix)
     keys = verification.credentials()
-    if not keys.get("TAVILY_API_KEY") and not keys.get("EXA_API_KEY"):
+    if not search_routes.web(keys):
         jobs = []
     progress(f"Ищу сведения по пропускам матрицы · сайтов {len(sites)}")
     gate = asyncio.Semaphore(3)
@@ -172,7 +172,7 @@ async def collect(rec, intel, matrix, progress):
 
         async def lookup(host, lang, q):
             async with gate:
-                lang = lang if keys.get("EXA_API_KEY") else "ru"
+                lang = lang if search_routes.international(keys) else "ru"
                 return await deep.fetch(client, keys, lang, q)
 
         responses = await asyncio.gather(*(lookup(*job) for job in jobs), return_exceptions=True)

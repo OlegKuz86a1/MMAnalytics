@@ -355,12 +355,18 @@ async def fill(rec, intel, docs, model, progress, web=None):
     )
     jobs = []
     pools = {}
-    for n, g in enumerate(groups, 1):
+    from . import review_parallel
+
+    topic = intel.get("topic", "")
+
+    async def probe(entry):
+        n, g = entry
         progress(f"Проверяю недостающие характеристики · {n} из {len(groups)}")
-        topic = intel.get("topic", "")
         pool = await asyncio.to_thread(shortlist, g, topic, docs, web)
         pools[g["ti"], g["col"]] = pool
-        selected, ok = await choose(g, m, topic, pool, model)
+        return await choose(g, m, topic, pool, model)
+
+    for selected, ok in await review_parallel.ordered(enumerate(groups, 1), probe):
         jobs.extend(selected)
         stats["complete"] &= ok
     accepted = []

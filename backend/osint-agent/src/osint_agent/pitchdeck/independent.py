@@ -3,6 +3,7 @@
 import asyncio
 from datetime import date
 
+from ..research import search_routes
 from . import discovery, verification
 from .independent_review import (
     accepted,
@@ -171,8 +172,15 @@ async def run(rec, intel, model, progress, keys):
     pages = await asyncio.gather(gather(rec, intel, keys), gather(rec, intel, keys, True))
     if not any(data["ok"] and data["docs"] for data in pages):
         raise ValueError("No accessible outside sources")
-    names_main = await extract(pages[0], rec, intel, model, progress)
-    extra = await extract(pages[1], rec, intel, model, progress)
+    from . import report_schedule
+
+    if report_schedule.compact():
+        names_main, extra = await report_schedule.joined(
+            *(extract(page, rec, intel, model, progress) for page in pages)
+        )
+    else:
+        names_main = await extract(pages[0], rec, intel, model, progress)
+        extra = await extract(pages[1], rec, intel, model, progress)
     progress("Ищу сайты поставщиков по названиям из публикаций")
     groups = await locate(rec, intel, extra + names_main, keys)
     await retry_links(rec, intel, groups, keys)
@@ -193,7 +201,7 @@ async def run(rec, intel, model, progress, keys):
 async def enrich(rec, intel, model, progress):
     keys = verification.credentials()
     if (
-        not (keys.get("EXA_API_KEY") or keys.get("TAVILY_API_KEY"))
+        not search_routes.web(keys)
         or not intel.get("topic")
         or not queries(intel)
     ):

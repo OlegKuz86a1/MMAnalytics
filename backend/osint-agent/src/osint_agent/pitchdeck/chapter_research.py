@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from ..editorial import for_reader
+from ..research import search_routes
 from . import agent_review as ar
 from . import discovery as disc
 from . import proof_tools, review_contracts, review_parallel
@@ -84,27 +85,113 @@ def passage(key, topic, profile, item):
         return dict(url=url, place=title or disc.deep.host(url), quote=quote)
 
 
+def focus_area(profile):
+    """Select additional research questions from the category, never from the company."""
+    topic = (profile.get("ru", "") + " " + profile.get("en", "")).casefold()
+    industrial = re.search(
+        r"\b(?:оборудован|станк|прибор|датчик|покрыти|насос|установк|измерител|комплектующ|"
+        r"equipment|sensor|hardware|instrument|coating|pump)", topic
+    )
+    digital = re.search(
+        r"\b(?:платформ|программ|приложени|онлайн|цифров|по\b|software|saas|platform|app\b)", topic
+    )
+    if bool(industrial) == bool(digital):
+        return "general"
+    return "industrial" if industrial else "digital"
+
+
+async def science(topic, profile, key):
+    """Return one technical passage only. A publication cannot support sales or demand."""
+    from ..market.providers.openalex import OpenAlexProvider
+
+    text = topic.en
+    if not key or not re.fullmatch(r"[a-z -]{3,68}", text) or len(text.split()) > 7:
+        return {}
+    brand = (profile.get("brand") or "").strip().casefold()
+    if disc.competitors.PRIVATE.search(text) or (brand and brand in text):
+        return {}
+    async with httpx.AsyncClient(trust_env=False, timeout=12) as http:
+        page = await OpenAlexProvider(api_key=key, client=http).search(
+            text, filters={"to_publication_date": date.today().isoformat()}, budget=5
+        )
+    result = dict(query=text, status=page.status.value, provider="OpenAlex")
+    for work in page.items:
+        url = work.get("doi") or work.get("id") or ""
+        if not re.fullmatch(r"https://(?:doi\.org/10\.\d{4,9}/[^\s?#]+|openalex\.org/W\d+)", url):
+            continue
+        item = dict(url=url, title=work.get("title"), document_text=work.get("abstract"),
+                    published_date=work.get("publication_date"))
+        if item["document_text"] and (ref := passage("product", topic, profile, item)):
+            result["ref"] = dict(ref, place="OpenAlex. " + ref["place"])
+            break
+    return result
+
+
+async def read_hits(items, profile, gate):
+    """Yandex snippets identify URLs only. Fetch at most two independent sources per query."""
+    selected = {}
+    for item in items:
+        url = disc.source_url(item.get("url") or "")
+        title = item.get("title") or ""
+        if not url or urlsplit(url).query or disc.BAD.search(title):
+            continue
+        domain = disc.deep.publisher(url)
+        if domain in disc.deep.SKIP or disc.self_match(profile, url, title):
+            continue
+        selected.setdefault(domain, (url, title))
+        if len(selected) == 2:
+            break
+
+    async def read(domain, url, title):
+        async with gate:
+            try:
+                doc = await asyncio.wait_for(disc.industry_reader.read(url, domain), 6)
+            except (asyncio.TimeoutError, httpx.HTTPError, ValueError, OSError):
+                return None
+        final = disc.source_url(doc.get("url") or "")
+        if doc.get("status") != "read" or not final or disc.deep.publisher(final) != domain:
+            return None
+        return dict(url=final, title=doc.get("title") or title,
+                    document_text=" ".join(doc["pages"][:4])[:16000])
+
+    docs = await asyncio.gather(*(read(k, *v) for k, v in selected.items()))
+    return [doc for doc in docs if doc]
+
+
 async def public_sources(profile, keys):
     """Only public product categories from discovery.focus, never a document or a person's name."""
-    if (
-        not profile
-        or os.getenv("MMA_DECK_AUTO") != "1"
-        or not (keys.get("TAVILY_API_KEY") or keys.get("EXA_API_KEY"))
-    ):
+    from . import report_schedule
+
+    web = search_routes.web(keys)
+    api_key = os.getenv("MMA_PUBLIC_OPENALEX_API_KEY") or os.getenv("MMA_DECK_OPENALEX_API_KEY")
+    papers = report_schedule.unified() and api_key
+    if not profile or os.getenv("MMA_DECK_AUTO") != "1" or not (web or papers):
         return {}
     topic = disc.Topic(ru=profile["ru"], en=profile["en"])
+    downloads = asyncio.Semaphore(5)
+
+    focus = focus_area(profile) if report_schedule.unified() else "general"
+    extra = {
+        "industrial": {"product": "сравнительные испытания технические требования",
+                       "traction": "закупка поставка приёмка заказчик"},
+        "digital": {"business": "стоимость привлечения клиента экономика продаж тарифы",
+                    "traction": "клиенты удержание продление подписки"},
+    }.get(focus, {})
     gate = asyncio.Semaphore(3)
     async with httpx.AsyncClient(
         proxy=disc.v.search_proxy(), trust_env=False, timeout=14
     ) as client:
 
         async def search(key):
+            if not web:
+                return dict(attempts=[], refs=[])
             entries = {}
             attempts = []
-            for lang, query in [
-                ("ru", topic.ru + " " + TOPICS[key]["search"]),
-                ("en", topic.en + " " + EN[key]),
-            ]:
+            queries = [("ru", topic.ru + " " + TOPICS[key]["search"]),
+                       ("en", topic.en + " " + EN[key])]
+            if key in extra:
+                queries.insert(0, ("ru", topic.ru + " " + extra[key]))
+            for lang, query in queries:
                 async with gate:
                     from .checkpoints import checkpoint
 
@@ -115,7 +202,10 @@ async def public_sources(profile, keys):
                         usable=lambda x: x.get("status") == "ok",
                     )
                 attempts.append(dict(query=query, status=page["status"], provider=page["provider"]))
-                for raw in page["items"]:
+                items = page["items"]
+                if page["provider"] == "yandex_search":
+                    items = await read_hits(items, profile, downloads)
+                for raw in items:
                     ref = passage(key, topic, profile, raw)
                     if ref:
                         entries.setdefault(disc.deep.publisher(ref["url"]), ref)
@@ -123,7 +213,19 @@ async def public_sources(profile, keys):
                     break
             return dict(attempts=attempts, refs=list(entries.values())[:3])
 
-        return dict(zip(EN, await asyncio.gather(*(u.safe(search, k) for k in EN)), strict=True))
+        tasks = [u.safe(search, k) for k in EN]
+        if papers:
+            tasks.append(disc.limited(science, topic, profile, api_key, seconds=15, default={}))
+        results = await report_schedule.joined(*tasks)
+        if len(results) > len(EN):
+            paper = results.pop()
+            product = results[list(EN).index("product")]
+            if paper and product:
+                ref = paper.pop("ref", None)
+                product["attempts"].append(paper)
+                if ref and not any(r["url"] == ref["url"] for r in product["refs"]):
+                    product["refs"].append(ref)
+        return dict(zip(EN, results, strict=True))
 
 
 def extra_rows(search, rows):
@@ -266,7 +368,7 @@ def validate(item, pool):
     return dict(text=text, refs=refs)
 
 
-async def study(client, key, data, pool, only=None):
+async def study(client, key, data, pool, only=None, defer=False):
     if not pool:
         return {}
     task = TOPICS[key]["task"]
@@ -292,18 +394,35 @@ async def study(client, key, data, pool, only=None):
             )
         )
     )
-    draft = await u.safe(
-        u.query, client, prompt, fields(**dict.fromkeys(labels, ENTRY)), 1100 if only else 1650
-    )
+    from . import report_schedule
+
+    schema = fields(**dict.fromkeys(labels, ENTRY))
+    if report_schedule.stable():
+        prompt += (
+            "\nЕсли источников недостаточно, верните null вместо пустого объекта. "
+            "Для критериев c дайте один факт, до 120 знаков. "
+            "Не сокращайте имена, суммы, периоды и единицы. В p сохраните обоснование."
+        )
+        schema = fields(**dict.fromkeys(labels, {"anyOf": [ENTRY, {"type": "null"}]}))
+    draft = await u.safe(u.query, client, prompt, schema, 1100 if only else 1650)
     if not isinstance(draft, dict):
         return {}
+    if report_schedule.stable():
+        draft = {k: v for k, v in draft.items() if isinstance(v, dict)}
     submitted = {}
     for code, label in labels.items():
         line = validate(draft.get(code), pool)
+        if line and report_schedule.products():
+            from .section_review import supported
+
+            if not supported(line["text"], [pool[i]["text"] for i in line["refs"]]):
+                continue
         if line:
             submitted[code] = dict(
                 question=label, text=line["text"], sources=[quote(pool[i]) for i in line["refs"]]
             )
+    if defer:
+        return dict(ids=list(pool), draft=draft, submitted=submitted)
     accepted = {}
     if submitted:
         prompt = RULES["critic"] + "\n" + u.pack(dict(task=task, claims=submitted, context=core))
@@ -349,12 +468,24 @@ async def run(client, docs, check, report, progress, record=None):
     if record and os.getenv("MMA_DECK_AUTO") == "1":
         progress("Ищу отраслевые источники для разделов отчёта")
         profile = await disc.limited(disc.focus, record, client, seconds=50)
-        pending = asyncio.create_task(
-            disc.limited(public_sources, profile, disc.v.credentials(), seconds=50, default={})
-        )
+        from . import report_schedule
+
+        pending = asyncio.create_task(report_schedule.chapter_sources(profile))
+    peers = None
     try:
-        if record:
+        if pending and report_schedule.focused() and report_schedule.slots() > 1:
+            # Peer evidence belongs in the comparison. It is not input to the nine studies.
+            async def compare_offers():
+                standalone = {}
+                await peer_search(client, record, rows, report, progress, standalone)
+                report_schedule.prepare_depth(record, report, standalone, progress)
+                return standalone
+
+            peers = asyncio.create_task(compare_offers())
+        elif record:
             await peer_search(client, record, rows, report, progress, studies)
+        if pending and peers is None:
+            report_schedule.prepare_depth(record, report, studies, progress)
         search = studies["search"] = await pending if pending else {}
         all_rows = rows + extra_rows(search, rows)
         prior = (record or {}).get("_prior_study")
@@ -369,7 +500,12 @@ async def run(client, docs, check, report, progress, record=None):
             )
         else:
             await develop(client, data, all_rows, studies, progress)
+        if peers is not None:
+            studies.update(await peers)
     finally:
+        if peers is not None:
+            peers.cancel()
+            await asyncio.gather(peers, return_exceptions=True)
         if pending:
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
@@ -470,26 +606,54 @@ async def develop(client, data, all_rows, studies, progress, reusable=None):
             "study." + k, [POLICY, pool, studies["binding"]], investigate, usable=bool
         )
 
-    results = await review_parallel.ordered(TOPICS, chapter)
-    studies["chapters"].update(zip(TOPICS, results, strict=True))
-    if reusable:
-        studies["reused"] = sorted(reusable)
-    from . import research_context
+    from . import report_schedule, research_context
+
+    if report_schedule.products() and not reusable:
+        from . import section_review
+
+        studies["chapters"].update(
+            await section_review.research(client, data, all_rows, studies, progress)
+        )
+    else:
+        results = await review_parallel.ordered(TOPICS, chapter)
+        studies["chapters"].update(zip(TOPICS, results, strict=True))
+        if reusable:
+            studies["reused"] = sorted(reusable)
 
     async def review_stage(name, fn, field):
-        async def run_stage():
-            await u.safe(fn, client, studies, data, all_rows)
-            return {k: item[field] for k, item in studies["chapters"].items() if field in item}
+        snapshot = studies
+        if report_schedule.slots() > 1:
+            from copy import deepcopy
 
-        revisions = await checkpoint("review." + name, [POLICY, studies], run_stage, usable=bool)
+            snapshot = deepcopy(studies)
+            for chapter in snapshot["chapters"].values():
+                for previous in ("conclusion", "context", "contrast"):
+                    if not (field == "context" and previous == "contrast"):
+                        chapter.pop(previous, None)
+
+        async def run_stage():
+            await u.safe(fn, client, snapshot, data, all_rows)
+            return {k: item[field] for k, item in snapshot["chapters"].items() if field in item}
+
+        revisions = await checkpoint("review." + name, [POLICY, snapshot], run_stage, usable=bool)
         for code, revision in revisions.items():
             studies["chapters"][code][field] = revision
 
     progress("Сопоставляю проект с независимыми источниками")
-    await review_stage("compare", research_context.compare, "contrast")
-    await review_stage("context", research_context.context, "context")
-    progress("Проверяю условия инвестиционного решения")
-    await review_stage("conclusions", research_context.conclusions, "conclusion")
+
+    async def comparisons():
+        await review_stage("compare", research_context.compare, "contrast")
+        await review_stage("context", research_context.context, "context")
+
+    async def conclusions():
+        progress("Проверяю условия инвестиционного решения")
+        await review_stage("conclusions", research_context.conclusions, "conclusion")
+
+    if report_schedule.slots() > 1:
+        await report_schedule.joined(comparisons(), conclusions())
+    else:
+        await comparisons()
+        await conclusions()
     if os.getenv("MMA_PRIMARY_CRITERIA_RECHECK") == "1":
         await recover_documents(client, data, all_rows, studies, progress)
     await finish(client, data, all_rows, studies, progress)
@@ -610,6 +774,12 @@ async def recover(client, key, data, pool, task):
     if "p0" in keep and "p1" in keep and len(keep) >= 5:
         return
     todo = missing + [c for c in questions(key) if c.startswith("c") and c not in keep][:3]
+    from . import report_schedule
+
+    if report_schedule.focused() and keep:
+        # Retry disputed claims and missing conclusions. Empty criteria get a separate
+        # primary-source lookup below; asking again on the identical pool adds no evidence.
+        todo = [c for c in todo if c.startswith("p") or c in task.get("draft", {})]
     if todo:
         task["retry"] = await u.safe(study, client, key, data, pool, todo)
 

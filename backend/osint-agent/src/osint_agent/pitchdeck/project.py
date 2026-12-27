@@ -22,6 +22,7 @@ from .reader import (
     gap_ids,
     literal,
     normalize_quote,
+    read_checked,
     read_title,
     uncertain_order,
     windows,
@@ -121,6 +122,9 @@ def public_rows(v):
 
 
 async def read_document(folder, doc, client, policy, identity, progress, *, primary=True):
+    from . import report_schedule
+
+    compact = report_schedule.compact()
     material = list(passages(doc))
     answers = []
     base = [
@@ -131,6 +135,10 @@ async def read_document(folder, doc, client, policy, identity, progress, *, prim
         identity,
         digest(material),
     ]
+    if report_schedule.stable():
+        base.append("joint-review-1")
+    if report_schedule.products():
+        base.append("product-review-1")
     batches = list(windows(material))
     for j, batch in enumerate(batches, 1):
         candidates = []
@@ -143,28 +151,36 @@ async def read_document(folder, doc, client, policy, identity, progress, *, prim
             data = load(cache, None)
             if data is None:
                 progress(f"{prefix} · {step}")
-                data = await accepted(client, task, batch, fields, policy=policy, identity=identity)
+                data = await read_checked(
+                    "fields", batch,
+                    lambda part: accepted(
+                        client, task, part, fields, policy=policy, identity=identity
+                    ),
+                )
                 store(cache, data)
             return data
 
+        # These fields require their own verbatim source or cover check below.
+        separate = {"name", *FORM_CONFIG["literal"]} if compact else set()
         jobs = []
         for pos, (topic, keys) in enumerate(GROUPS.items(), 1):
             task = policy.prompts[topic]
             if "focus" in keys:
                 task += "\n" + policy.prompts["focus"]
             jobs.append((
-                {k: QUESTIONS[k] for k in keys}, task, f"{pos} из {len(GROUPS)} групп вопросов"
+                {k: QUESTIONS[k] for k in keys if k not in separate},
+                task, f"{pos} из {len(GROUPS)} групп вопросов"
             ))
         # File order determines which quoted answer survives duplicate elimination.
         for group in await review_parallel.ordered(jobs, collect):
             candidates.extend(group)
         covered = {k for k, _ in candidates}
-        gaps = {k: QUESTIONS[k] for k in PRIORITY if k not in covered}
+        gaps = {k: QUESTIONS[k] for k in PRIORITY if k not in covered and k not in separate}
         if gaps:
             candidates.extend(await collect((gaps, policy.prompts["retry"], "Проверяю пропуски")))
         candidates[:] = [(k, r) for k, r in candidates if k != "name"]
-        for i in range(0, len(candidates), 6):
-            rows = candidates[i : i + 6]
+
+        async def review_rows(rows):
             token = digest(
                 [
                     base,
@@ -178,25 +194,52 @@ async def read_document(folder, doc, client, policy, identity, progress, *, prim
             checked = load(cache, None)
             if checked is None:
                 progress(f"{prefix} · Сверяю выводы с источниками")
-                checked = await audit(client, rows, QUESTIONS, policy, identity)
+                checked = await read_checked(
+                    "audit", rows, lambda part: audit(client, part, QUESTIONS, policy, identity)
+                )
                 store(cache, checked)
-            answers.extend((k, r) for k, r in checked if k not in FORM_CONFIG["literal"])
-        token = digest(
-            [
-                base,
-                j,
-                policy.prompts["literal"],
-                policy.prompts["audit"],
-                FORM_CONFIG["literal"],
-                FORM_CONFIG["criteria"],
-            ]
-        )
-        cache = folder / ("literal-" + token + ".json")
-        quoted = load(cache, None)
-        if quoted is None:
-            progress(f"{prefix} · Проверяю прямые цитаты")
-            quoted = await literal(client, batch, policy, identity)
-            store(cache, quoted)
+            return [(k, r) for k, r in checked if k not in FORM_CONFIG["literal"]]
+
+        width = 6
+        if report_schedule.stable():
+            # Never collapse two different sources, periods or fields.
+            unique = {(k, digest(r)): (k, r) for k, r in candidates}
+            candidates = list(unique.values())
+            width = 9
+        batches_to_check = [candidates[i:i + width] for i in range(0, len(candidates), width)]
+        async def review_all(batches_to_check=batches_to_check):
+            if compact:
+                return await review_parallel.ordered(batches_to_check, review_rows)
+            return [await review_rows(rows) for rows in batches_to_check]
+
+        async def quotations(j=j, batch=batch, prefix=prefix):
+            token = digest(
+                [
+                    base,
+                    j,
+                    policy.prompts["literal"],
+                    policy.prompts["audit"],
+                    FORM_CONFIG["literal"],
+                    *(["literal-spill-v1"] if report_schedule.overlap_sources() else []),
+                    FORM_CONFIG["criteria"],
+                ]
+            )
+            cache = folder / ("literal-" + token + ".json")
+            quoted = load(cache, None)
+            if quoted is None:
+                progress(f"{prefix} · Проверяю прямые цитаты")
+                quoted = await read_checked(
+                    "literal", batch, lambda part: literal(client, part, policy, identity)
+                )
+                store(cache, quoted)
+            return quoted
+
+        if report_schedule.overlap_sources() and report_schedule.slots() > 1:
+            groups, quoted = await report_schedule.joined(review_all(), quotations())
+        else:
+            groups, quoted = await review_all(), await quotations()
+        for rows in groups:
+            answers.extend(rows)
         answers.extend(quoted)
     if primary and material:
         token = digest(
@@ -212,8 +255,14 @@ async def read_document(folder, doc, client, policy, identity, progress, *, prim
         names = load(cache, None)
         if names is None:
             progress("Сверяю название")
-            proposed = await read_title(client, policy, material[:10])
-            names = await audit(client, proposed, QUESTIONS, policy, identity)
+            cover = material[:10]
+            proposed = await read_checked(
+                "title", [cover], lambda group: read_title(client, policy, group[0])
+            )
+            names = await read_checked(
+                "title_audit", proposed,
+                lambda part: audit(client, part, QUESTIONS, policy, identity),
+            )
             store(cache, names)
         answers.extend(names)
     # Even on cache hits, only the immutable fragments of this file are eligible.
@@ -353,50 +402,71 @@ async def build(folder, rec, docs, client, progress):
     review = defaultdict(list)
     verification = rec.get("verification")
     identity = (verification or {}).get("company", "")
-    for n, doc in enumerate(docs, 1):
+    from . import report_schedule
 
-        def step(msg, n=n):
-            progress(f"Проверяю документ {n} из {len(docs)} · {msg}")
+    async def primary():
+        nonlocal identity
+        for n, doc in enumerate(docs, 1):
 
-        rows = await checkpoint(
-            f"document.{n}", [doc.get("sha"), policy.version, identity, n],
-            lambda: read_document(folder, doc, client, policy, identity, step, primary=n == 1),
-            usable=bool,
-        )
-        for key, row in rows:
-            if uncertain_order(row["text"], row["quote"]):
-                # Store only source evidence, never the ambiguous attribution.
-                review[key].append({k: row[k] for k in ("file", "part", "place", "quote")})
-            else:
-                add_sources(grouped, [(key, row)])
-        if n == 1:
-            brief = await report_brief(client, rec["result"], folder, grouped, policy, progress)
-            brief_answers(doc, brief, grouped)
-            if grouped["name"]:
-                identity = identity + " / " + grouped["name"][0]["text"]
-    add_sources(grouped, public_rows(verification))
-    intelligence_report = await asyncio.to_thread(intelligence.snapshot, folder, rec)
-    intelligence_report = await checkpoint(
-        "market", [rec.get("_sector"), intelligence_report],
-        lambda: discovery.enrich(rec, client, intelligence_report, progress),
-        usable=lambda item: bool(item.get("topic")),
-    )
-    if os.getenv("MMA_DECK_AUTO") == "1" and intelligence_report.get("topic"):
-        upgraded = await checkpoint(
-            "suppliers", intelligence_report,
-            lambda: discovery.limited(diligence.enrich, rec, intelligence_report, client, progress,
-                                      seconds=600), usable=bool,
-        )
-        if upgraded is not None:
-            intelligence_report = upgraded
-        else:
-            intelligence_report["study_error"] = (
-                "Углублённая сверка не завершена. Показан первичный отбор."
+            def step(msg, n=n):
+                progress(f"Проверяю документ {n} из {len(docs)} · {msg}")
+
+            rows = await checkpoint(
+                f"document.{n}", [doc.get("sha"), policy.version, identity, n],
+                lambda: read_document(folder, doc, client, policy, identity, step, primary=n == 1),
+                usable=bool,
             )
+            for key, row in rows:
+                if uncertain_order(row["text"], row["quote"]):
+                    # Store only source evidence, never the ambiguous attribution.
+                    review[key].append({k: row[k] for k in ("file", "part", "place", "quote")})
+                else:
+                    add_sources(grouped, [(key, row)])
+            if n == 1:
+                brief = await report_brief(client, rec["result"], folder, grouped, policy, progress)
+                brief_answers(doc, brief, grouped)
+                if grouped["name"]:
+                    identity = identity + " / " + grouped["name"][0]["text"]
+        return brief
+
+    async def market():
+        intelligence_report = await asyncio.to_thread(intelligence.snapshot, folder, rec)
+        market_inputs = [rec.get("_sector"), intelligence_report]
+        if rec.get("_mapper"):
+            market_inputs.append(rec["_mapper"])
         intelligence_report = await checkpoint(
-            "publications", intelligence_report,
-            lambda: independent.enrich(rec, intelligence_report, client, progress), usable=bool,
+            "market", market_inputs,
+            lambda: discovery.enrich(rec, client, intelligence_report, progress),
+            usable=lambda item: bool(item.get("topic")),
         )
+        if os.getenv("MMA_DECK_AUTO") == "1" and intelligence_report.get("topic"):
+            report_schedule.prepare_sources(rec, intelligence_report["topic"], docs, client)
+            upgraded = await checkpoint(
+                "suppliers", intelligence_report,
+                lambda: discovery.limited(
+                    diligence.enrich, rec, intelligence_report, client, progress, seconds=600
+                ), usable=bool,
+            )
+            if upgraded is not None:
+                intelligence_report = upgraded
+            else:
+                intelligence_report["study_error"] = (
+                    "Углублённая сверка не завершена. Показан первичный отбор."
+                )
+            intelligence_report = await checkpoint(
+                "publications", intelligence_report,
+                lambda: independent.enrich(rec, intelligence_report, client, progress), usable=bool,
+            )
+        return intelligence_report
+
+    if report_schedule.slots() > 1 or report_schedule.unified():
+        brief, intelligence_report = await report_schedule.joined(primary(), market())
+    else:
+        brief = await primary()
+        intelligence_report = await market()
+    report_schedule.materials_ready()
+    add_sources(grouped, public_rows(verification))
+    if os.getenv("MMA_DECK_AUTO") == "1" and intelligence_report.get("topic"):
         intelligence_report = await checkpoint(
             "competitors", [brief, intelligence_report],
             lambda: rival_categories.enrich(
@@ -485,13 +555,24 @@ async def build(folder, rec, docs, client, progress):
     if os.getenv("MMA_DECK_AUTO") == "1":
         from . import claim_check, deck_rivals
 
-        result["deck_rivals"] = await discovery.limited(
-            deck_rivals.extract, docs, client, verification, seconds=65, default=[]
-        )
-        result["claim_check"] = await discovery.limited(
-            claim_check.analyze, rec, docs, result, client, progress, seconds=165,
-            default={"error": "Проверка заявлений не завершилась. Обновите отчёт."},
-        )
+        async def rivals():
+            return await discovery.limited(
+                deck_rivals.extract, docs, client, verification, seconds=65, default=[]
+            )
+
+        async def claims():
+            return await discovery.limited(
+                claim_check.analyze, rec, docs, result, client, progress, seconds=165,
+                default={"error": "Проверка заявлений не завершилась. Обновите отчёт."},
+            )
+
+        if report_schedule.compact():
+            result["deck_rivals"], result["claim_check"] = await report_schedule.joined(
+                rivals(), claims()
+            )
+        else:
+            result["deck_rivals"] = await rivals()
+            result["claim_check"] = await claims()
     return result
 
 

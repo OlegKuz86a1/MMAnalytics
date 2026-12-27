@@ -1,6 +1,8 @@
+import {managesFunds} from '../api/fundScope.js';
 import {financeOverview} from './finance.js';
 import {intelligenceHTML} from './intelligence.js';
 import {getAnalysis, autoVerify, slideImageUrl} from '../api/pitchDeck.js';
+import {searchNames} from './searchChoice.js';
 import {projectRequest} from '../api/documents.js';
 import {draft} from './attachments.js';
 import {
@@ -70,9 +72,23 @@ function companyProgress(record,stage){
     ${figures?`<span>За ${row.year} год ${figures}.${filing}</span>`:''}`;
 }
 
+function writerStatus(record,s,active){
+  if(record.analysis_model!=='gigachat-708b')return '';
+  const review=s?.report?.investment?.memo?.cloud_review;
+  if(active||s?.stale||!s?.report)return 'Для выводов выбрана GigaChat 708B. Документы и источники проверяет Qwen4.';
+  if(!review)return 'В этом отчёте нет заключений GigaChat 708B. Показаны результаты локального анализа.';
+  const reasons={offline:'Прервалась связь с ноутбуком.',busy:'Cloud.ru временно ограничил запросы.',limit:'Исчерпан лимит Cloud.ru.',disabled:'Подключение отключено.',no_sources:'Не хватило подтверждённых сведений.'};
+  if(review.error)return 'GigaChat 708B не подготовила выводы. '+(reasons[review.error]||'Сервис не вернул полный ответ.')+' Показан локальный анализ.';
+  const n=Number(review.sections)||0;
+  if(!n&&!review.summary)return 'Выводы GigaChat 708B не прошли сверку с источниками. Показан локальный анализ.';
+  return 'GigaChat 708B · Проверенные выводы по разделам — '+n+' из 9.'+(review.summary?' Общий тезис прошёл сверку.':'')+' Остальные материалы подготовлены локально.';
+}
+
 export function progressHTML(record,s,tab){
   const stage=projectStage(record,s);
   const active=activeStages.includes(stage);
+  const writer=writerStatus(record,s,active);
+  const service=Object.hasOwn(searchNames,record.search_provider)?searchNames[record.search_provider]:null;
   const only=s?.report?.finance_only===true;
   const note=(stage==='reading'||record.status==='failed')?'':s?.state||s?.error||record.error_message||
     (s?.stale?'Состав материалов изменился. Для выгрузки обновите отчёт.':record.workflow?.message||record.verification_message);
@@ -92,6 +108,8 @@ export function progressHTML(record,s,tab){
   return `<div class="venture-stage" data-step="${stage}">
     ${steps?`<ol>${steps}</ol>`:`<strong>${title}</strong>`}
     ${warning?`<span>${esc(record.verification_message||'Компания не подтверждена.')} Анализ документов продолжается.</span>`:''}
+    ${service?`<span>Выбран поиск через ${service}</span>`:''}
+    ${writer?`<span>${esc(writer)}</span>`:''}
     ${companyProgress(record,stage)}
     ${decision&&stage==='review'&&!s.error&&!s.state?'<span>Получателя указал аналитик. Проверьте условия сделки.</span>':note&&note!==labels[stage]?`<span>${esc(note)}</span>`:''}
     ${log?`<span>В работе ${elapsed} · Сохранено результатов: ${Number(log.completed)}${log.partial?' · Требуют проверки: '+Number(log.partial):''}</span>
@@ -191,7 +209,8 @@ export function researchHTML(record,s,inline=false){
 
 export function projectFrame(id,tab){
 
-  return `<a href="#projects" class="venture-back no-print">← Проекты</a>
+  return `<div class="spread no-print"><a href="#projects" class="venture-back">← Проекты</a>
+    ${managesFunds()?`<a class="textlink" href="#settings/transfer/project-${encodeURIComponent(id)}">Перенести проект</a>`:''}</div>
     <header class="venture-title no-print"><p>Загружаем проект…</p></header>
     <div class="venture-controls no-print">
       <strong>Отчёт по проекту</strong>
@@ -329,6 +348,10 @@ export async function openVenture(main,id,tab='report'){
     content.innerHTML=`<details class="project-files no-print"${filesOpen?' open':''}>
       <summary>Документы проекта (${s.files.length})</summary>${documentsHTML(id,s)}</details>`+
       (locked&&!s.report?'':reportHTML(id,s,true));
+    const cloudError=s.report?.investment?.memo?.cloud_review?.error;
+    if(!locked&&!s.stale&&cloudError&&cloudError!=='no_sources'&&!find('[data-action="create"]')){
+      content.insertAdjacentHTML('afterbegin','<button class="btn" type="button" data-action="create">Повторить подготовку отчёта с GigaChat</button>');
+    }
     const create=find('[data-action="create"]');
     if(create)create.onclick=()=>unresolved?
       run('Ищу юрлицо и обновляю отчёт…',()=>autoVerify(id)):

@@ -263,10 +263,14 @@ def seal(record, trade):
 
 
 async def prepare(client, docs, data, record, web, extra, progress):
+    trade = await research(client, docs, data, record["peers"]["items"], web, extra, progress)
+    return seal(record, trade) if trade else record
+
+
+async def research(client, docs, data, items, web, extra, progress):
     if not web.get("topic") or not web.get("pages"):
-        return record
+        return None
     progress("Ищем подтверждения поставок со стороны покупателей")
-    items = record["peers"]["items"]
     found = await d.limited(ts.gather, web, items, seconds=125, default={})
     known = {x["domain"] for x in items}
     visit = await d.limited(ts.visit, web, found, known, seconds=75, default={})
@@ -315,7 +319,7 @@ async def prepare(client, docs, data, record, web, extra, progress):
         comparisons=len(scores),
         checked=len({k.split("_")[0] for k in scores}),
     )
-    return seal(record, bind(data, offers, cards, scores, stats))
+    return bind(data, offers, cards, scores, stats)
 
 
 SERIES = re.compile(

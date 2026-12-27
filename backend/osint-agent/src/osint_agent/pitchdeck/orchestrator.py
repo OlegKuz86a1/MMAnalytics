@@ -6,6 +6,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
 
+from .. import analysis_profile
 from ..research import search_session
 from . import checkpoints as cp
 from . import discovery, documents, project
@@ -15,6 +16,17 @@ class IncompleteResearch(RuntimeError):  # noqa: N818 - public exception used by
     """The analytical chapters did not pass the shared review."""
 
 
+async def prepare_product(rec, client, progress):
+    progress("Определяем продукт, задачу покупателя и отрасль")
+    return await discovery.limited(
+        discovery.prepare_sector,
+        rec,
+        client,
+        seconds=130,
+        default=dict(profile=None, route="unavailable", attempts=["model_unavailable"]),
+    )
+
+
 async def core(rec, folder, docs, client, progress):
     inputs = [
         revision(rec, docs),
@@ -22,23 +34,44 @@ async def core(rec, folder, docs, client, progress):
         cp.digest(documents.load(folder / "summary.json", {})),
     ]
     if os.getenv("MMA_DECK_AUTO") == "1" and rec.get("result"):
-        progress("Определяем продукт, задачу покупателя и отрасль")
-        rec["_sector"] = await discovery.limited(
-            discovery.prepare_sector,
-            rec,
-            client,
-            seconds=130,
-            default=dict(profile=None, route="unavailable", attempts=["model_unavailable"]),
+        rec["_sector"] = rec.pop("_prepared_sector", None) or await prepare_product(
+            rec, client, progress
         )
         inputs.append(rec["_sector"])
+        from . import report_schedule
+
+        profile = rec["_sector"].get("profile")
+        report_schedule.prefetch(profile)
+        if report_schedule.mapped() and profile:
+            from . import source_mapper
+
+            progress("Выбираем источники для проверки рынка и поставщиков")
+            rec["_mapper"] = await source_mapper.prepare(profile, client)
+            inputs.append(rec["_mapper"])
     progress("Проверяем факты и ищем отраслевые материалы")
     async def build():
         async with discovery.early_public_material(rec):
+            from . import product_tracks, report_schedule, verification
+
+            profile = (rec.get("_sector") or {}).get("profile")
+            if report_schedule.products() and profile:
+                keys = verification.credentials()
+                if discovery.search_routes.web(keys):
+                    report, tracks = await report_schedule.joined(
+                        project.build(folder, rec, docs, client, progress),
+                        discovery.limited(product_tracks.research, rec, client, profile, keys,
+                                          seconds=290, default=[]),
+                    )
+                    if tracks:
+                        report["product_research"] = tracks
+                    return report
             return await project.build(folder, rec, docs, client, progress)
 
     report = await cp.checkpoint("documents", inputs, build)
     if rec.get("_sector"):
         report["sector"] = rec["_sector"]
+    if rec.get("_mapper"):
+        report["source_map"] = rec["_mapper"]
     return report
 
 
@@ -53,6 +86,26 @@ async def session(folder, rec, docs, client, notify):
     old = documents.load(folder / "summary.json", {})
     version = old.get("version", 0) + 1
     model = getattr(client, "model", "")
+    if analysis_profile.selected(folder) == analysis_profile.CLOUD:
+        model = "qwen4+gigachat-708b.v1"
+    from . import report_schedule
+
+    if report_schedule.enabled() and model == "qwen4":
+        model += "+" + os.environ["MMA_REPORT_SCHEDULE"]
+        if report_schedule.overlap_sources():
+            model += "+overlap-v2"
+        if report_schedule.mapped():
+            model += "+source-map-v2"
+        if report_schedule.continuity():
+            model += "+continuity-v1"
+        if report_schedule.stable():
+            model += "+stable-v1"
+        if report_schedule.focused():
+            model += "+focused-v2"
+        if report_schedule.ledger():
+            model += "+ledger-v1"
+        if report_schedule.products():
+            model += "+products-v2"
     job = cp.Journal(folder, version, revision(rec, docs), model if isinstance(model, str) else "")
 
     def progress(label):
@@ -60,11 +113,30 @@ async def session(folder, rec, docs, client, notify):
         notify(label)
 
     async with AsyncExitStack() as stack:
+        stack.enter_context(analysis_profile.scope(folder))
         stack.enter_context(job.activate())
+        if report_schedule.ledger():
+            from . import fact_ledger
+
+            stack.enter_context(fact_ledger.history(folder, old))
         stack.enter_context(search_session.session())
+        if report_schedule.unified():
+            from .proof_tools import evidence_session
+
+            stack.enter_context(evidence_session())
+            await stack.enter_async_context(report_schedule.search_window())
+            report_schedule.prepare_deck(folder, docs)
         task = asyncio.create_task(job.pulse())
         try:
             await stack.enter_async_context(early_slides(folder, docs, client))
+            if (
+                report_schedule.focused() and "_prior_study" not in rec
+                and os.getenv("MMA_DECK_AUTO") == "1" and rec.get("result")
+            ):
+                # The short product decision must not expire in the queue behind the
+                # nine chapter drafts. Reuse it once, even if the category is unavailable.
+                rec["_prepared_sector"] = await prepare_product(rec, client, progress)
+            await stack.enter_async_context(report_schedule.shared_documents(client, docs, rec))
             yield job, progress
         except cp.Superseded:
             raise
@@ -72,6 +144,7 @@ async def session(folder, rec, docs, client, notify):
             job.update("Обработка прервана. Сохранены результаты готовых этапов.", "failed")
             raise
         finally:
+            rec.pop("_prepared_sector", None)
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 

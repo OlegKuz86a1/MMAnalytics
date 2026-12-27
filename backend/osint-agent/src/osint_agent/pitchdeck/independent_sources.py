@@ -6,7 +6,7 @@ import re
 
 import httpx
 
-from ..research import competitors, deep, industry_reader
+from ..research import competitors, deep, industry_reader, search_routes
 from ..research.memo_sources import source_url
 from . import discovery, verification
 from .intelligence import domain
@@ -105,7 +105,7 @@ async def request(plan, keys):
                 both = keys.get("TAVILY_API_KEY") and keys.get("EXA_API_KEY")
                 if both and primary in unavailable:
                     primary, backup = backup, primary
-                selected = lang if keys.get("EXA_API_KEY") else "ru"
+                selected = lang if search_routes.international(keys) else "ru"
                 if both and primary in {"ru", "ru_exa"} and unavailable:
                     selected = primary
                 page = await deep.fetch(c, keys, selected, q)

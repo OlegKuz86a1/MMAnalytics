@@ -5,7 +5,7 @@ import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from osint_agent import event_log
@@ -61,9 +61,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             if processing is not None:
                 processing.start()
             else:
-                resume_checks()
-                if not app.state.standalone_registry:
-                    resume_reports()
+                funds = getattr(app.state, "funds", None)
+                if funds is None or funds.admin:
+                    resume_checks()
+                    if not app.state.standalone_registry:
+                        resume_reports()
+                if funds:
+                    funds.resume()
         yield
     finally:
         if processing is not None:
@@ -109,15 +113,34 @@ def create_app(*, legacy=False, audit_dsn=None, audit_key=None) -> FastAPI:
         app.include_router(counterparties_router)
         app.include_router(persons_router)
         app.include_router(companies_router)
-    app.include_router(market_router)
-    app.include_router(knowledge_router)
-    app.include_router(pitchdeck_router)
+    private = [pitchdeck_router]
+    app.state.funds = None
     if not legacy:
-        app.include_router(deals_router)
-    app.include_router(workspace_router)
-    app.include_router(documents_router)
-    app.include_router(materials_router)
-    app.include_router(research_router)
+        private.append(deals_router)
+        if os.getenv("MMA_DOCUMENTS_D1_ROOT") or os.getenv("MMA_DOCUMENTS_PRIVATE_ROOT"):
+            from osint_agent.api import committee, quarter_reports, sample_forms
+
+            private.extend([quarter_reports.router, sample_forms.router, committee.router])
+    # Register static deal routes before the generic /projects/{key} lookup.
+    private.extend([workspace_router, documents_router, materials_router, research_router])
+    if not legacy and os.getenv("MMA_FUND_DIRECTORY"):
+        from osint_agent.api import organization, transfers
+
+        app.state.funds = organization.configured()
+        transfers.initialize(app.state.funds)
+        app.add_middleware(transfers.WriteGate, directory=app.state.funds)
+        app.include_router(organization.router)
+        app.include_router(transfers.router)
+        for router in private:
+            app.include_router(
+                router, prefix="/funds/{fund_id}", dependencies=[Depends(organization.select)]
+            )
+    # Existing unassigned documents and integrations remain owner-only.
+    if app.state.funds is None or app.state.funds.admin:
+        app.include_router(market_router)
+        app.include_router(knowledge_router)
+        for router in private:
+            app.include_router(router)
     app.add_api_route("/health", health, methods=["GET"])
     app.add_api_route("/", root, methods=["GET"])
     return app

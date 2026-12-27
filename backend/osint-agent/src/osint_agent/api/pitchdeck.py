@@ -12,6 +12,7 @@ import httpx
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 
+from osint_agent import analysis_profile, fund_scope
 from osint_agent import event_log
 from osint_agent.config import settings
 from osint_agent.pitchdeck import automatic as auto
@@ -38,6 +39,8 @@ _repository: PitchDeckRepository | None = None
 
 def get_repository() -> PitchDeckRepository:
     global _repository
+    if scope := fund_scope.current.get():
+        return scope.repository
     if _repository is None:
         _repository = PitchDeckRepository(Path(settings.pitchdeck_data_dir))
         _repository.fail_interrupted()
@@ -60,6 +63,11 @@ def build_client() -> OllamaClient:
 async def run_analysis(
     analysis_id: str, repository: PitchDeckRepository, client: OllamaClient, raws=None
 ) -> None:
+    with analysis_profile.scope(repository.folder(analysis_id)):
+        await _extract(analysis_id, repository, client, raws)
+
+
+async def _extract(analysis_id, repository, client, raws):
     async with _gate:
         path = repository.deck_path(analysis_id)
         record = repository.get(analysis_id)
@@ -67,7 +75,9 @@ async def run_analysis(
             event_log.cancelled()
             await client.aclose()
             return
-        early = None
+        from ..pitchdeck import identity_roles, report_schedule
+
+        early = names = None
         try:
             if raws is None:
                 reader = read_office if path.suffix in (".xlsx", ".docx") else read_deck
@@ -81,6 +91,16 @@ async def run_analysis(
                     identity_probe.prime, repository.folder(analysis_id), raws, client,
                     v.credentials()["CHECKO_API_KEY"], seconds=38,
                 ))
+
+                if report_schedule.unified():
+                    names = identity_roles.start_names(raws)
+                    # Give the first registry/cover request priority over bulk generation.
+                    # Network waits continue in the background after the head start.
+                    if report_schedule.compact():
+                        # Bounded by prime's timeout. Registry search gets the first model slot.
+                        await early
+                    else:
+                        await asyncio.wait({early}, timeout=3)
 
             async def progress(done: int, total: int) -> None:
                 repository.set_progress(analysis_id, done, total)
@@ -121,6 +141,8 @@ async def run_analysis(
             event_log.failed(exc)
             repository.set_failed(analysis_id, "internal_error", "Внутренняя ошибка обработки")
         finally:
+            if names is not None:
+                await identity_roles.finish_names(names)
             if early and not early.done():
                 early.cancel()
                 await asyncio.gather(early, return_exceptions=True)
@@ -141,7 +163,17 @@ async def model_status() -> dict[str, Any]:
     except LocalLLMError as exc:
         return {"available": False, "code": exc.code, "message": exc.message}
     try:
-        return await client.health()
+        status = await client.health()
+        if (
+            isinstance(client, LocalTextClient)
+            and not workspace_inference()
+            and status.get("model_installed")
+            and analysis_profile.enabled()
+        ):
+            status["gigachat_available"] = await analysis_profile.available()
+            if analysis_profile.relay_path():
+                status["gigachat_relay"] = True
+        return status
     except LocalLLMError as exc:
         return {"available": False, "code": exc.code, "message": exc.message, "model": client.model}
     finally:
@@ -230,6 +262,8 @@ async def get_analysis(analysis_id: str) -> dict[str, Any]:
     from .documents import busy
 
     aid = record["id"]
+    record["analysis_model"] = analysis_profile.selected(repo.folder(aid))
+    record["search_provider"] = v.search_routes.selected(repo.folder(aid))
     record["workflow"] = workflow.status(
         record, repo.folder(aid), busy.get(aid), checking(aid), summary
     )
@@ -293,6 +327,11 @@ def resume_reports():
 
 @event_log.tracked("stage.check", "company.verify", project_arg=1)
 async def run_check(repo, aid):
+    with analysis_profile.scope(repo.folder(aid)):
+        await _check(repo, aid)
+
+
+async def _check(repo, aid):
     client = None
     try:
         async with _check_gate:
@@ -421,9 +460,10 @@ async def verify_analysis(analysis_id: str, profile: v.PublicProfile, request: R
             local = workspace_inference() or os.environ.get("PITCHDECK_LOCAL_API")
             client = build_client() if local else None
             try:
-                checked = await asyncio.wait_for(
-                    v.verify(report, profile, v.credentials(), review, model=client), 475
-                )
+                with analysis_profile.scope(folder):
+                    checked = await asyncio.wait_for(
+                        v.verify(report, profile, v.credentials(), review, model=client), 475
+                    )
             finally:
                 if client:
                     await client.aclose()

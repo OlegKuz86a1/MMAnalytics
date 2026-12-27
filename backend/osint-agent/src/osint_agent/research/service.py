@@ -68,6 +68,13 @@ class Topic(BaseModel):
 
 
 def root():
+    from osint_agent.fund_scope import current
+
+    if scope := current.get():
+        path = scope.repository.root / "research"
+        if path.is_symlink():
+            raise ValueError("Каталог исследований не может быть ссылкой")
+        return path
     base = Path(
         os.getenv(
             "MMA_PUBLIC_RESEARCH_DIR",

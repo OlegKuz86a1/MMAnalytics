@@ -102,6 +102,10 @@ async def audit(client, batch, label):
     rule = RULES["assess" if label == "implications" else "audit"]
     # Bound input size as well as item count. Never accept partially keyed replies.
     limit = 10 if wide_batch() else 6
+    from . import report_schedule
+
+    if report_schedule.products():
+        limit = 14
     pending = list(batch)
     groups = []
     while pending:
@@ -117,20 +121,33 @@ async def audit(client, batch, label):
     return judged
 
 
-async def _assess(client, group, label, rule):
+async def _assess(client, group, label, rule, *, recovery=False):
     tokens = 440 if wide_batch() else 320
+
+    from . import report_schedule
+
+    content = group
+    if report_schedule.products() and all(
+        isinstance(v.get("sources"), list) and all(isinstance(s, str) for s in v["sources"])
+        for v in group.values()
+    ):
+        bank = {}
+        indices = {k: dict(v, sources=[bank.setdefault(s, len(bank) + 1) for s in v["sources"]])
+                   for k, v in group.items()}
+        content = dict(rows=indices, evidence={n: s for s, n in bank.items()})
+        rule += "\nПроверяй только выдержки из evidence с номерами в sources каждой строки."
 
     async def verify():
         response = await u.safe(
             u.query,
             client,
-            rule + "\n" + u.pack(group),
+            rule + "\n" + u.pack(content),
             fields(**dict.fromkeys(group, ANSWER)),
             tokens,
         )
         return review_contracts.criteria(response, group)
 
-    name = "evidence." + label + "." + fingerprint(list(group))[:16]
+    name = "evidence." + label + ("_retry." if recovery else ".") + fingerprint(list(group))[:16]
     result = await checkpoint(
         name,
         [rule, group, ANSWER, tokens],
@@ -139,8 +156,21 @@ async def _assess(client, group, label, rule):
         reusable=True,
     )
     votes = review_contracts.criteria(result, group)
-    if votes or len(group) == 1:
+    if votes:
         return votes
+    from . import report_schedule
+
+    if report_schedule.stable() and label == "criteria":
+        if recovery:
+            return {}
+        # The response was invalid as a whole. Never accept isolated keys from it.
+        items = list(group.items())
+        width = max(1, (len(items) + 1) // 2)
+        recovered = {}
+        for offset in range(0, len(items), width):
+            subset = dict(items[offset:offset + width])
+            recovered.update(await _assess(client, subset, label, rule, recovery=True))
+        return recovered if recovered.keys() == group.keys() else {}
     if len(group) <= 6:
         return {}
     items = list(group.items())
@@ -312,8 +342,93 @@ def adequate_quote(key, q):
     return True
 
 
+def passages(deck):
+    """Build a bounded catalogue of literal passages, retaining page and source order."""
+    result = {}
+    seen = set()
+    for idx, text in deck.items():
+        parts = re.split(r"(?<=[.!?;])\s+(?=[А-ЯЁA-Z0-9])|\s+(?=[•▪➢])", text)
+        for pos, part in enumerate(parts):
+            excerpt = part
+            if len(excerpt) < 60 and pos + 1 < len(parts):
+                excerpt += " " + parts[pos + 1]
+            if 24 <= len(excerpt) <= 275 and excerpt not in seen and excerpt in text:
+                seen.add(excerpt)
+                result[len(result) + 1] = dict(source=idx, quote=excerpt)
+    return result
+
+
+async def select_passages(client, questions, catalogue, order, group):
+    if not questions or not catalogue:
+        return {}
+    options = {}
+    size = 0
+    rank = {key: n for n, key in enumerate(order)}
+    for number, item in sorted(catalogue.items(), key=lambda x: rank[x[1]["source"]]):
+        if size + len(item["quote"]) > 14000:
+            break
+        options[number] = item["quote"]
+        size += len(item["quote"])
+    rule = RULES["select_passage"]
+    payload = dict(questions=questions, passages=options)
+    schema = fields(**dict.fromkeys(questions, INT))
+
+    def valid(raw):
+        return (
+            isinstance(raw, dict) and raw.keys() == questions.keys()
+            and all(type(v) is int and (v == 0 or v in options) for v in raw.values())
+        )
+
+    async def choose():
+        return await u.safe(u.query, client, rule + "\n" + u.pack(payload), schema, 540)
+
+    picked = await checkpoint(
+        "evidence.passages." + group, [rule, payload, schema], choose, usable=valid
+    )
+    if not valid(picked):
+        return {}
+    return {k: catalogue[n] if n else None for k, n in picked.items()}
+
+
+async def fill_gaps(client, groups, deck, current, proposed, replacements, lookup):
+    """Never borrow a prior report or let a selector certify its own choice."""
+    from . import chapter_research as ch
+
+    catalogue = passages(deck)
+
+    async def collect(job):
+        group, missing = job
+        pending = {k: v for k, v in missing.items() if k not in proposed}
+        ranked = sorted(deck, key=lambda i: -sum(ch.terms(k, deck[i]) for k in group))
+        selected = await select_passages(client, pending, catalogue, ranked, group[0])
+        return pending, selected
+
+    for pending, selected in await review_parallel.ordered(groups, collect):
+        for code, question_data in pending.items():
+            if code not in selected:
+                lookup.setdefault(code, "no_selection" if catalogue else "no_passages")
+                continue
+            if not selected[code]:
+                lookup.setdefault(code, "no_proposal")
+                continue
+            row = evidence(code, selected[code], deck, ch)
+            if not row or not answers_question(code, row["quote"]):
+                lookup[code] = "invalid_passage"
+                continue
+            if row["quote"] == clean(current.get(code, {}).get("statement", "")):
+                lookup[code] = "same_rejected_draft"
+                continue
+            # One source can answer two questions. Each pair gets an independent vote.
+            proposed[code] = row
+            replacements[code] = dict(
+                question=question_data, statement=row["quote"], sources=[deck[row["source"]]]
+            )
+            lookup[code] = "passage"
+
+
 async def run(client, data, studies, rows, progress):
     from . import chapter_research as ch
+    from . import report_schedule
 
     indexed = {r["id"]: r for r in rows}
     deck = {i: clean(r["text"]) for i, r in indexed.items() if r["kind"] == "deck"}
@@ -322,12 +437,20 @@ async def run(client, data, studies, rows, progress):
     progress("Проверяем смысл ответов, суммы и периоды по первичным источникам")
     original = ch.extract(data, studies, rows)
     current = submitted(ch, original, indexed)
+    restored = {}
+    if report_schedule.ledger():
+        from . import fact_ledger
+
+        restored = fact_ledger.recover(data, rows, current)
     excluded = {c for c, row in current.items() if not answers_question(c, row["statement"])}
     eligible = {c: row for c, row in current.items() if not wide_batch() or c not in excluded}
     decisions = await audit(client, eligible, "criteria")
     decisions.update(dict.fromkeys(excluded, "reject"))
+    decisions.update(dict.fromkeys(restored, "yes"))
     if set(current) - decisions.keys():
         raise ValueError("Incomplete criterion verification")
+    continuity = report_schedule.continuity()
+    lookup = {}
     replacements = {}
     proposed = {}
     seen = set()
@@ -347,6 +470,8 @@ async def run(client, data, studies, rows, progress):
             and decisions.get(k + "." + c, "reject") == "reject"
             and k + "." + c not in ch.calculated_checks(data)
         }
+        if continuity and (data.get("recipient") or {}).get("state") != "named":
+            missing.pop("deal.c0", None)
         if not missing:
             return {}, {}, [], []
         progress("Ищем пропущенные факты в документах · " + u.cm.CHAPTERS[group[0]][0])
@@ -358,14 +483,22 @@ async def run(client, data, studies, rows, progress):
                 pool[i] = excerpt
         payload = dict(questions=missing, sources=pool)
 
-        async def locate(payload=payload):
+        schema = QUOTES
+        if report_schedule.focused() and pool:
+            schema = fields(items=dict(
+                type="array", maxItems=min(10, len(missing)),
+                items=fields(code=dict(STRING, enum=list(missing)),
+                             source=dict(INT, enum=list(pool)), quote=STRING),
+            ))
+
+        async def locate(payload=payload, schema=schema):
             return await u.safe(
-                u.query, client, RULES["locate"] + "\n" + u.pack(payload), QUOTES, 1460
+                u.query, client, RULES["locate"] + "\n" + u.pack(payload), schema, 1460
             )
 
         extra = await checkpoint(
             "evidence.locate." + group[0],
-            [RULES["locate"], payload, QUOTES, 1460],
+            [RULES["locate"], payload, schema, 1460],
             locate,
             usable=review_contracts.located,
             reusable=True,
@@ -374,7 +507,8 @@ async def run(client, data, studies, rows, progress):
         return missing, pool, direct, extra["items"] if review_contracts.located(extra) else []
 
     # Collect concurrently, then resolve repeated quotations in the original topic order.
-    for missing, pool, direct, extra in await review_parallel.ordered(groups, candidates):
+    gathered = await review_parallel.ordered(groups, candidates)
+    for missing, pool, direct, extra in gathered:
         for obj in [*direct, *extra]:
             code = obj.get("code") if isinstance(obj, dict) else None
             if code == "market.c1" and re.search(
@@ -384,7 +518,10 @@ async def run(client, data, studies, rows, progress):
             if not isinstance(code, str) or code not in missing or code in proposed:
                 continue
             row = evidence(code, obj, pool, ch)
-            if not row or row["quote"] in seen or not answers_question(code, row["quote"]):
+            if not row or not answers_question(code, row["quote"]):
+                lookup[code] = "invalid_quote" if not row else "off_topic"
+                continue
+            if row["quote"] in seen and not continuity:
                 continue
             seen.add(row["quote"])
             if obj in direct:
@@ -395,12 +532,24 @@ async def run(client, data, studies, rows, progress):
                 statement=row["quote"],
                 sources=[deck[row["source"]]],
             )
+    if continuity:
+        lookup.update(dict.fromkeys(proposed, "quote"))
+        pending = [(g, result[0]) for g, result in zip(groups, gathered, strict=True)]
+        if report_schedule.stable():
+            # Only retry quotes which failed verbatim matching. Never override a veto.
+            pending = [
+                (group, {k: v for k, v in candidates.items() if lookup.get(k) == "invalid_quote"})
+                for group, candidates in pending
+            ]
+        await fill_gaps(client, pending, deck, current, proposed, replacements, lookup)
     approved = await audit(client, replacements, "quotes")
     studies["verification"] = dict(
         policy=fingerprint(RULES),
+        **({"carried": restored, "pinned": True} if report_schedule.ledger() else {}),
         decisions=decisions,
         candidates=proposed,
         accepted=approved,
+        **({"lookup": lookup} if continuity else {}),
         poll=await poll_findings(client, rows),
     )
 
@@ -412,6 +561,9 @@ def apply(items, rows, audit):
         return
     deck = {r["id"]: clean(r["text"]) for r in rows if r["kind"] == "deck"}
     refs = {r["id"]: r["sources"][0] for r in rows if r["kind"] == "deck"}
+    for code, item in audit.get("carried", {}).items():
+        if code not in items and audit["decisions"].get(code) == "yes":
+            items[code] = item
     for code in list(items):
         if not re.fullmatch(r"\w+\.c\d+", code):
             continue

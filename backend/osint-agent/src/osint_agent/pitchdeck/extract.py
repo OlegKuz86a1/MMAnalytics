@@ -241,6 +241,42 @@ def describe_fact(fact: DeckFact) -> str:
     return "; ".join(parts)
 
 
+async def verify_group(client, facts, text):
+    """Check each observation against its own slide, falling back on missing verdicts."""
+    import json
+
+    from .discovery import fields
+
+    result = []
+    for start in range(0, len(facts), 8):
+        batch = facts[start : start + 8]
+        claims = {str(n): describe_fact(f) for n, f in enumerate(batch, 1)}
+        votes = {}
+        if len(batch) > 1:
+            prompt = methodology().prompts["verify"].format(
+                text=slide_text_for_prompt(text, "text"),
+                fact=json.dumps(claims, ensure_ascii=False),
+            )
+            prompt += (
+                "\nПроверь каждое утверждение независимо. Для каждого номера верни "
+                "отдельное поле verdict по тексту слайда. Сохрани номера."
+            )
+            try:
+                votes = await client.chat_json(
+                    prompt, schema=fields(**dict.fromkeys(claims, VERIFY_SCHEMA)), max_tokens=210,
+                )
+            except LocalLLMError as exc:
+                if exc.code != "llm_bad_json":
+                    raise
+        for n, fact in enumerate(batch, 1):
+            row = votes.get(str(n))
+            vote = _VERDICTS.get(str(row.get("verdict"))) if isinstance(row, dict) else None
+            if vote is None:
+                vote = await verify_fact(client, fact, text, None, "text")
+            result.append(vote)
+    return result
+
+
 async def verify_fact(
     client: OllamaClient,
     fact: DeckFact,

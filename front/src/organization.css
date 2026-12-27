@@ -1,0 +1,39 @@
+/* Hallmark · theme: custom · shape: app screen · genre: modern-minimal · material: words · nav: fund switcher · signature: per-fund register · surface: absolute */
+/* Hallmark · pre-emit critique: P5 H5 E4 S5 R5 V4 · weakest: long fund names in compact navigation. */
+.fund-picker{display:block;max-width:100%;margin-bottom:var(--space-u10)}
+.fund-picker select{width:100%;padding:var(--space-u9);border-radius:var(--r-sm);border:1px solid var(--edge);background-color:var(--color-paper);font-weight:600;cursor:pointer;text-overflow:ellipsis}
+#bar .fund-name{max-width:26ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.org-page .spread{gap:var(--space-sm)}
+.org-page h1{margin-top:var(--space-md)}
+.org-manager{padding:var(--space-lg) 0;margin-bottom:var(--space-lg);border-bottom:1px solid var(--edge)}
+.org-manager>div,.org-title{min-width:0;overflow-wrap:anywhere}
+.org-manager b{font-size:var(--text-lg)}
+.org-legacy,.org-list{margin-top:var(--space-lg)}
+.org-list{border-bottom:1px solid var(--color-rule)}
+.org-line{display:grid;grid-template-columns:minmax(0,2.4fr) repeat(4,minmax(0,1fr));align-items:center;gap:var(--space-sm);padding:var(--space-md) 0;border-top:1px solid var(--color-rule)}
+.org-line>span{text-align:right;font-variant-numeric:tabular-nums}
+.org-line.org-labels{color:var(--color-muted);border:0;padding:var(--space-sm) 0}
+.org-line.org-labels span:first-child{text-align:left}
+.org-metric span{display:none}
+.org-title a{display:block;width:fit-content;font-size:var(--text-md);max-width:100%;overflow-wrap:anywhere}
+.org-title .sub{color:var(--color-muted);font-size:var(--text-sm)}
+.org-error{grid-column:2/-1}
+@media(min-width:60.01rem){
+ .fold .fund-picker{display:none}
+}
+@media(max-width:48rem){
+ .org-line.org-labels{display:none}
+ .org-line{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-u10) var(--space-lg)}
+ .org-metric{display:flex;justify-content:space-between}
+ .org-metric span{display:block;color:var(--color-muted)}
+ .org-title,.org-error{grid-column:1/-1}
+ #bar .fund-name{max-width:16ch}
+}
+.org-manager>div{flex:1 1 270px}
+.org-legacy .cluster{margin-top:var(--space-sm)}
+.move-counts,.move-counts dd{margin:0}
+.move-counts .spread{border-bottom:1px solid var(--color-rule);padding:var(--space-xs) 0}
+.move-counts dd{font-variant-numeric:tabular-nums;font-weight:600}
+.org-page [hidden]{display:none}
+.org-page .fd-form select{min-width:0;max-width:100%;text-overflow:ellipsis}
+.org-page [data-plan] .fd-part{border-bottom:0;padding-bottom:0}

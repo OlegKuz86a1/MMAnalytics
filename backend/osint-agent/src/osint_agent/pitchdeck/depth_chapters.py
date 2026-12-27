@@ -1,6 +1,7 @@
 """Nine subject-specific decisions with passage ids, critique and immutable sources."""
 
 import re
+from contextvars import ContextVar
 
 from . import chapter_research as chapters
 from . import depth_facts as facts
@@ -40,6 +41,51 @@ def signature(data, memo):
     )
 
 
+def resolved(ch, report, *, include_partial=False):
+    """Only keep the exact version that passed the criterion and cross-section checks."""
+    from . import report_schedule
+
+    if not report_schedule.unified():
+        return set()
+    studies = report.get("chapter_research") or {}
+    review = studies.get("verification") or {}
+    cross = studies.get("cross")
+    if not cross or not review or not studies.get("seal"):
+        return set()
+    key = ch["id"]
+    locked = set()
+    for i, row in enumerate(ch["checks"], 1):
+        code = f"{key}.c{i - 1}"
+        approved = studies.get("approved", {}).get(code)
+        if not approved or row.get("missing") or not row.get("sources"):
+            continue
+        # A duplicate in the narrative is still evidence for a distinct criterion.
+        repeated = code in cross.get("duplicates", [])
+        if code in cross.get("conflicts", []) or (repeated and not report_schedule.continuity()):
+            continue
+        # Publication rewrites the displayed attribution for primary documents.
+        # Compare with that exact rendering, not with a looser text similarity.
+        if approved.get("sources") != row.get("sources"):
+            continue
+        if any(approved.get(k) != row.get(k) for k in ("text", "status")):
+            rendered = dict(approved)
+            publication.clean(rendered)
+            if any(rendered.get(k) != row.get(k) for k in ("text", "status")):
+                continue
+        verdict = review.get("decisions", {}).get(code)
+        if verdict in (None, "reject"):
+            verdict = review.get("accepted", {}).get(code)
+        if verdict == "yes":
+            locked.add(i)
+        elif (
+            include_partial and report_schedule.continuity() and verdict == "partial"
+            and str(row.get("status", "")).startswith("Частично")
+            and check_item(ch, i, row["text"], row["sources"])
+        ):
+            locked.add(i)
+    return locked
+
+
 def controls(ch):
     out = {}
     for i, x in enumerate(ch["checks"], 1):
@@ -51,7 +97,46 @@ def controls(ch):
     return out
 
 
+_pools = ContextVar("chapter_source_pools", default=None)
+
+
+def form_passages(key, report, docs):
+    """Route verified source passages, never earlier generated answers, to the section."""
+    from .reader import passages
+
+    route = {
+        "problem": ("pain", "buyers", "process", "effect"),
+        "market": ("market", "ru", "world", "growth", "rivals", "potential"),
+        "product": ("product", "methods", "ready", "rd", "prototype", "techrisk"),
+        "solution": ("benefit", "comparison", "effect", "offer"),
+        "business": ("business", "cost", "prices", "offer"),
+        "deal": ("deal", "uses", "raised", "capital", "needs", "money"),
+        "team": ("team", "management", "members", "duties", "experience"),
+        "traction": ("demand", "pilot", "tests", "acts", "pipeline"),
+        "finance": ("actual", "plan", "debt", "cost"),
+    }.get(key, ())
+    lookup = {
+        (p["file"], p["part"], p["quote"]): p for doc in docs for p in passages(doc)
+    }
+    relevant = {}
+    for section in report.get("sections", []):
+        for field in section["fields"]:
+            code = field["id"]
+            if code not in route:
+                continue
+            for row in field.get("answers", []):
+                if row.get("public") or row.get("url"):
+                    continue
+                ref = lookup.get((row.get("file"), row.get("part"), row.get("quote")))
+                if ref:
+                    relevant.setdefault(code, ref)
+    return [relevant[k] for k in route if k in relevant]
+
+
 def context(key, chapter, docs, report, peers, calculated):
+    saved = _pools.get()
+    if saved and saved[0] is report and key in saved[1]:
+        return saved[1][key]
     rows = []
     seen = set()
 
@@ -144,6 +229,15 @@ def context(key, chapter, docs, report, peers, calculated):
                     )
     for _, text, ref in sorted(ranked, key=lambda x: -x[0])[:6]:
         add("Документ проекта", text, [ref])
+    from . import report_schedule
+
+    if report_schedule.compact() and len(rows) < 14:
+        for ref in form_passages(key, report, docs):
+            text = d.flatten(ref["quote"])
+            if len(rows) == 14:
+                break
+            if len(text) > 40 and not any(text[:120] in r["text"] for r in rows):
+                add("Документ проекта", text, [ref])
     return rows[:14]
 
 
@@ -219,11 +313,38 @@ def answers(key, n, text, report):
     )
 
 
+def targeted_schema(labels, size):
+    sources = dict(IDS, items=dict(d.INT, enum=list(range(1, size + 1))), minItems=1)
+    answer = d.fields(
+        number=dict(d.INT, enum=list(labels)) if labels else d.INT,
+        text=d.STRING, refs=sources,
+    )
+    return d.fields(
+        finding=d.STRING, consequence=d.STRING, refs=IDS,
+        answers=dict(type="array", items=answer, maxItems=min(len(labels), 4)),
+    )
+
+
+def disputed_numbers(labels, old, part):
+    """Retry unanswered overflow, contested existing checks and invalid or refused drafts."""
+    if not part.get("scanned"):
+        return labels
+    retry = set(part.get("disputed", ())) | set(old)
+    return {i: text for i, text in labels.items() if i in retry}
+
+
 async def study(client, ch, docs, report, peers, calc):
     key = ch["id"]
     task = RULES["topics"][key]
-    labels = {i: t["label"] for i, t in enumerate(ch["checks"], 1)}
-    old = controls(ch)
+    from . import report_schedule
+
+    locked = resolved(ch, report, include_partial=report_schedule.ledger())
+    labels = {i: t["label"] for i, t in enumerate(ch["checks"], 1) if i not in locked}
+    # Partial answers can be supplemented. Only a source-aware audit can veto them.
+    protected = resolved(ch, report, include_partial=True)
+    old = {i: row for i, row in controls(ch).items() if i not in protected}
+    if locked and not labels and not old:
+        return dict(passed=[], remove=[], proposed=0)
     pool = context(key, ch, docs, report, peers, calc)
     if not pool:
         return {}
@@ -233,20 +354,66 @@ async def study(client, ch, docs, report, peers, calc):
         criteria=labels,
         evidence={n: [x["kind"], x["text"]] for n, x in enumerate(pool, 1)},
     )
-    draft = await dp.ask(client, "section." + key, "study", payload, DRAFT, 1370)
-    candidates = decision_rows(ch, draft, pool, report)
+    if report_schedule.stable():
+        payload["guidance"] = (
+            "Для главного вывода используйте один факт и одно следствие, до 40 слов. "
+            "Без дословной опоры пропустите пункт. Не повторяйте уже закрытые вопросы."
+        )
+        payload["remaining"] = {n: row[2:] for n, row in old.items() if row[0] == "check"}
+    schema = DRAFT
+    if report_schedule.focused():
+        # All eligible numbers are bound to this section; a missing entry cannot be
+        # converted to another criterion or to a positive verdict.
+        schema = targeted_schema(labels, len(pool))
+        payload["guidance"] += (
+            " Отвечайте только по указанным номерам. Отберите до четырёх конкретных "
+            "ответов. Если опоры нет, пропустите номер. Сохраните период, единицы и статус."
+        )
+    draft = await dp.ask(client, "section." + key, "study", payload, schema, 1370)
+    candidates = {n: row for n, row in decision_rows(ch, draft, pool, report).items()
+                  if n == 0 or n in labels}
+    originals = {i: x[2:] for i, x in old.items()}
+    if report_schedule.compact():
+        for i, (kind, offset, *_rest) in old.items():
+            previous = ch["checks" if kind == "check" else "lines"][offset]
+            refs = [s["quote"][:650] for s in previous.get("sources", []) if s.get("quote")]
+            if refs:
+                originals[i].append(refs[:2])
     verification = dict(
         payload,
-        old={i: x[2:] for i, x in old.items()},
+        old=originals,
         new={i: [x["title"], x["text"], x["refs"]] for i, x in candidates.items()},
     )
-    verdict = await dp.ask(client, "judge." + key, "editor", verification, DECISION, 380)
+    schema = DECISION
+    if report_schedule.stable():
+        if not candidates and not originals:
+            item = dict(passed=[], remove=[], proposed=0)
+            if report_schedule.ledger() and draft.get("answers") == []:
+                item.update(scanned=True, disputed=[])
+            return item
+
+        def ids(values, limit):
+            item = dict(d.INT, enum=list(values)) if values else d.INT
+            return dict(type="array", items=item, maxItems=min(limit, len(values)))
+
+        schema = d.fields(accept=ids(candidates, 5), discard=ids(originals, 14))
+    verdict = await dp.ask(client, "judge." + key, "editor", verification, schema, 380)
     decision = review_contracts.editorial(verdict, candidates, old)
     if decision is None:
         return {}
     keep = [dict(candidates[i], number=i) for i in candidates if i in decision.accept]
     remove = [old[n][:2] for n in decision.discard]
-    return dict(passed=keep, remove=remove, proposed=len(candidates))
+    result = dict(passed=keep, remove=remove, proposed=len(candidates))
+    if report_schedule.focused() and isinstance(draft.get("answers"), list):
+        offered = {a["number"] for a in draft["answers"]
+                   if isinstance(a, dict) and type(a.get("number")) is int}
+        if len(offered) >= 4:
+            offered.update(labels)
+        if report_schedule.ledger():
+            # A negative editor decision is a veto. Only search unfinished questions.
+            offered.difference_update(candidates)
+        result.update(scanned=True, disputed=sorted(offered.intersection(labels)))
+    return result
 
 
 async def investigate(client, docs, data, memo, peers, progress):
@@ -274,27 +441,50 @@ async def investigate(client, docs, data, memo, peers, progress):
 async def abstracts(client, docs, data, memo, peers, progress, result):
     review = {}
     new = {}
-    for ch in memo["chapters"]:
+
+    def select_note(ch):
         key = ch["id"]
         part = result["chapters"].setdefault(key, dict(passed=[], remove=[], proposed=0))
         if any(x["number"] == 0 for x in part["passed"]):
-            continue
+            return None
+        from . import report_schedule
+
+        if report_schedule.focused():
+            # A checked conclusion bound to the same evidence is already shown by attach().
+            if any(row.get("title") == "Что это меняет для фонда" and row.get("sources")
+                   and row.get("text") and ["line", i] not in part.get("remove", [])
+                   and ("line", i) not in part.get("remove", [])
+                   and not UNSAFE.search(row["text"]) for i, row in enumerate(ch["lines"])):
+                return None
+        if report_schedule.stable():
+            # attach() replaces the generated note with verified arithmetic or the roster.
+            if key in result["computed"] or (
+                key == "team" and any(x["title"].startswith("Кто руководит") for x in ch["lines"])
+            ):
+                return None
         pool = context(key, ch, docs, data, peers, result["computed"])
         if not pool:
-            continue
+            return None
         progress("Уточняем вывод для фонда · " + ch["title"])
-        obj = await dp.ask(
-            client,
-            "brief." + key,
-            "note",
-            dict(
-                task=RULES["topics"][key],
-                period=data["field_review"].get("year"),
-                evidence={n: [x["kind"], x["text"]] for n, x in enumerate(pool, 1)},
-            ),
-            d.fields(fact=d.STRING, implication=d.STRING, refs=dict(IDS, maxItems=1)),
-            470,
+        return pool
+
+    cards = [(ch, select_note(ch)) for ch in memo["chapters"]]
+    inputs = {
+        ch["id"]: dict(
+            task=RULES["topics"][ch["id"]],
+            period=data["field_review"].get("year"),
+            evidence={n: [x["kind"], x["text"]] for n, x in enumerate(pool, 1)},
         )
+        for ch, pool in cards if pool
+    }
+    replies = await dp.grouped(
+        client, "brief", "note", inputs,
+        d.fields(fact=d.STRING, implication=d.STRING, refs=dict(IDS, maxItems=1)), 470,
+    )
+
+    def note(ch, pool):
+        key = ch["id"]
+        obj = replies.get(key, {})
         item = decision_rows(
             ch,
             dict(finding=obj.get("fact"), consequence=obj.get("implication"), refs=obj.get("refs")),
@@ -302,14 +492,23 @@ async def abstracts(client, docs, data, memo, peers, progress, result):
             data,
         ).get(0)
         if item:
-            new[key] = dict(item, origin=pool[item["refs"][0] - 1]["kind"])
-            review[key] = [
+            return key, dict(item, origin=pool[item["refs"][0] - 1]["kind"]), [
                 RULES["topics"][key],
                 item["text"],
                 [[pool[i - 1]["kind"], pool[i - 1]["text"]] for i in item["refs"]],
             ]
-    for i in range(0, len(review), 3):
-        tests = {k: review[k] for k in list(review)[i : i + 3]}
+        return None
+
+    for ch, pool in cards:
+        if pool and (result_row := note(ch, pool)):
+            key, new_item, test = result_row
+            new[key] = new_item
+            review[key] = test
+    from . import report_schedule
+
+    width = 6 if report_schedule.ledger() else 3
+    for i in range(0, len(review), width):
+        tests = {k: review[k] for k in list(review)[i : i + width]}
         passed = await dp.ask(
             client,
             f"review_notes.{i}",
@@ -352,10 +551,9 @@ def current(data, memo, record):
 
 async def prepare(client, rec, docs, data, memo, progress):
     from . import depth_search as search
+    from . import report_schedule
 
-    web = await d.limited(search.gather, rec, data, progress, seconds=140, default={})
-    if web:
-        web = await d.limited(search.expand, web, progress, seconds=105, default=web)
+    web = await report_schedule.consume_depth(rec, data, progress)
     prior = data["chapter_research"].get("peers") or {}
     peers = await d.limited(
         dp.research,
@@ -367,46 +565,103 @@ async def prepare(client, rec, docs, data, memo, progress):
         seconds=410,
         default=dict(items=[], cases=[]),
     )
-    extra = {}
-    if peers["items"]:
-        progress("Ищем подтверждения заказов и поставок")
-        extra = await d.limited(search.follow, peers["items"], web["topic"], seconds=90, default={})
-    orders = await d.limited(
-        dp.applications, client, peers, extra, web, progress, seconds=130, default=[]
-    )
-    base = await investigate(client, docs, data, memo, peers, progress)
-    await reconcile(client, docs, data, memo, peers, progress, base)
-    record = bind(enrich(base, docs), peers, web, extra, orders)
-    record = await interpret(client, data, memo, record, progress)
+    from .. import analysis_profile
     from . import trade_claims
 
-    record = await d.limited(
-        trade_claims.prepare,
-        client,
-        docs,
-        data,
-        record,
-        web,
-        extra,
-        progress,
-        seconds=585,
-        default=record,
-    )
+    async def deliveries():
+        extra = {}
+        if peers["items"]:
+            progress("Ищем подтверждения заказов и поставок")
+            extra = await d.limited(
+                search.follow, peers["items"], web["topic"], seconds=90, default={}
+            )
+        orders = await d.limited(
+            dp.applications, client, peers, extra, web, progress, seconds=130, default=[]
+        )
+        return extra, orders
+
+    async def sections():
+        if report_schedule.unified():
+            # One shared source selection per chapter for drafting, recovery and review.
+            calc = facts.calculations(data)
+            pools = {ch["id"]: context(ch["id"], ch, docs, data, peers, calc)
+                     for ch in memo["chapters"]}
+            token = _pools.set((data, pools))
+            try:
+                base = await investigate(client, docs, data, memo, peers, progress)
+                await reconcile(client, docs, data, memo, peers, progress, base)
+            finally:
+                _pools.reset(token)
+        else:
+            base = await investigate(client, docs, data, memo, peers, progress)
+            await reconcile(client, docs, data, memo, peers, progress, base)
+        return enrich(base, docs)
+
     from . import execution_review
 
-    context = web
+    search_context = web
     if not web.get("topic"):
-        context = dict(topic=search.plan(rec, data)[1])
-    offers = [*peers["items"], *(record.get("trade") or {}).get("offers", [])]
-    execution = await d.limited(
-        execution_review.prepare, client, data, context, progress, offers, seconds=225, default={}
-    )
+        search_context = dict(topic=search.plan(rec, data)[1])
+
+    async def verify_orders(trade):
+        offers = [*peers["items"], *(trade or {}).get("offers", [])]
+        return await d.limited(
+            execution_review.prepare, client, data, search_context, progress, offers,
+            seconds=225, default={},
+        )
+
+    overlap = report_schedule.focused() and report_schedule.slots() > 1
+    if report_schedule.continuity() and report_schedule.slots() > 1:
+        # The commercial branch needs the suppliers, never the draft's conclusions.
+        async def commercial():
+            extra, orders = await deliveries()
+            trade = await d.limited(
+                trade_claims.research, client, docs, data, peers["items"], web, extra, progress,
+                seconds=585, default=None,
+            )
+            return extra, orders, trade
+
+        base, (extra, orders, trade) = await report_schedule.joined(sections(), commercial())
+        if report_schedule.ledger():
+            base["evidence_policy"] = "bound-v1"
+            if report_schedule.products():
+                base["keep_verified"] = True
+                if data.get("product_research"):
+                    base["product_research"] = data["product_research"]
+        record = bind(base, peers, web, extra, orders)
+        if overlap:
+            # Delivery checks use only the offers, never draft implications.
+            record, execution = await report_schedule.joined(
+                interpret(client, data, memo, record, progress), verify_orders(trade)
+            )
+        else:
+            record = await interpret(client, data, memo, record, progress)
+        if trade:
+            record = trade_claims.seal(record, trade)
+    else:
+        extra, orders = await deliveries()
+        base = await sections()
+        if report_schedule.ledger():
+            base["evidence_policy"] = "bound-v1"
+            if report_schedule.products():
+                base["keep_verified"] = True
+                if data.get("product_research"):
+                    base["product_research"] = data["product_research"]
+        record = bind(base, peers, web, extra, orders)
+        if not analysis_profile.cloud():
+            record = await interpret(client, data, memo, record, progress)
+        record = await d.limited(
+            trade_claims.prepare, client, docs, data, record, web, extra, progress,
+            seconds=585, default=record,
+        )
+    if not overlap:
+        execution = await verify_orders(record.get("trade"))
     if execution:
         record = {k: v for k, v in record.items() if k != "seal"}
         record["execution"] = execution
         record["stats"] = dict(record["stats"], execution=execution["stats"])
         record["seal"] = fingerprint(record)
-    if (context.get("topic") or {}).get("topic"):
+    if (search_context.get("topic") or {}).get("topic"):
         from copy import deepcopy
 
         from . import qualification_review
@@ -416,7 +671,7 @@ async def prepare(client, rec, docs, data, memo, progress):
         review = await d.limited(
             qualification_review.prepare,
             client,
-            context["topic"],
+            search_context["topic"],
             execution or {},
             market["alternatives"],
             peers.get("cases", []),
@@ -429,6 +684,10 @@ async def prepare(client, rec, docs, data, memo, progress):
             record["qualification"] = review
             record["stats"] = dict(record["stats"], qualification=review["stats"])
             record["seal"] = fingerprint(record)
+    if analysis_profile.cloud():
+        from . import gigachat
+
+        return await gigachat.write(client, data, memo, record, progress)
     return record
 
 
@@ -459,6 +718,13 @@ def market_evidence(ch, data, record):
     ch["alternatives"] = offers
     names = {x["domain"]: x for x in offers}
     result = []
+    if tracks := record.get("product_research"):
+        from .product_tracks import lines
+
+        result.extend(lines(tracks))
+    if record.get("evidence_policy") == "bound-v1":
+        matched = {r["place"] for t in (tracks or []) for r in t["candidates"]}
+        result.extend(dp.unconfirmed_offers(data, set(names) | matched))
     for entry in record["orders"]:
         dom = entry["domain"]
         if dom not in names:
@@ -606,6 +872,10 @@ def attach(data, memo, record):
             "Отгрузки по данным проекта",
         )
         keep_checks = {"team": {1}, "finance": {1, 5}}
+        if record.get("evidence_policy") == "bound-v1":
+            from .fact_ledger import pinned
+
+            keep_checks.setdefault(key, set()).update(pinned(ch, data))
         for x in result.get("passed", []):
             n = x["number"]
             text = x["text"]
@@ -711,7 +981,7 @@ def attach(data, memo, record):
             protocol = next(
                 (x for x in ch["lines"] if x["title"].startswith("Что видно на скане")), None
             )
-            if protocol:
+            if protocol and not (record.get("keep_verified") and 4 in keep_checks[key]):
                 replace_check(
                     ch,
                     4,
@@ -734,7 +1004,8 @@ def attach(data, memo, record):
                 ):
                     keep.append(x)
             elif ["line", i] not in result.get("remove", []) and not UNSAFE.search(x["text"]):
-                if new and x["title"] == "Сверка с внешним источником":
+                if (new and x["title"] == "Сверка с внешним источником"
+                        and not record.get("keep_verified")):
                     continue
                 if key == "team" and "вертикально интегрирован" in x["text"].lower():
                     continue
@@ -758,6 +1029,8 @@ def attach(data, memo, record):
             ch["verdict"] = ""
         for x in ch["lines"]:
             publication.clean(x)
+    if lead := record.get("insights", {}).get("summary"):
+        memo["lead"] = dict(lead)
     if (record.get("trade") or {}).get("policy") == 2:
         from . import trade_claims
 
@@ -770,15 +1043,27 @@ async def reconcile(client, docs, data, memo, peers, progress, base):
     docmap = {
         (doc["name"], x["number"]): d.flatten(x["text"]) for doc in docs for x in doc["pages"]
     }
-    for ch in memo["chapters"]:
+    from . import review_parallel
+
+    async def one(ch):
         key = ch["id"]
         progress("Сверяем ответы с исходными страницами · " + ch["title"])
         pool = context(key, ch, docs, data, peers, base["computed"])
         if not pool:
-            continue
+            return
+        part = base["chapters"].setdefault(key, dict(passed=[], remove=[], proposed=0))
+        from . import report_schedule
+
+        settled = resolved(ch, data, include_partial=report_schedule.stable())
+        if report_schedule.unified():
+            settled.update(x["number"] for x in part["passed"]
+                           if x["number"] and check_item(ch, x["number"], x["text"], x["sources"]))
+        labels = {i: x["label"] for i, x in enumerate(ch["checks"], 1) if i not in settled}
+        if not labels:
+            return
         old = {}
         for i, x in enumerate(ch["checks"], 1):
-            if x["missing"]:
+            if x["missing"] or i in settled:
                 continue
             sources = [
                 (s.get("quote") or docmap.get((s.get("file"), s.get("part")), ""))[:850]
@@ -786,21 +1071,35 @@ async def reconcile(client, docs, data, memo, peers, progress, base):
             ]
             if any(sources):
                 old[i] = [x["status"], x["text"], sources]
+        if report_schedule.focused():
+            labels = disputed_numbers(labels, old, part)
+            if not labels:
+                return
         payload = dict(
             task=RULES["topics"][key],
-            criteria={i: x["label"] for i, x in enumerate(ch["checks"], 1)},
+            criteria=labels,
             old=old,
             evidence={n: [x["kind"], x["text"]] for n, x in enumerate(pool, 1)},
         )
+        schema = d.fields(
+            keep=dict(IDS, maxItems=8), answers=dict(type="array", items=ANS, maxItems=3)
+        )
+        if report_schedule.focused():
+            # Restrict both lists to IDs still in dispute in this exact section.
+            schema = targeted_schema(labels, len(pool))
+            additions = dict(schema["properties"]["answers"], maxItems=min(3, len(labels)))
+            keep = dict(IDS, maxItems=min(8, len(old)))
+            if old:
+                keep["items"] = dict(d.INT, enum=list(old))
+            schema = d.fields(keep=keep, answers=additions)
         reply = await dp.ask(
             client,
             "answer." + key,
             "reconcile",
             payload,
-            d.fields(keep=dict(IDS, maxItems=8), answers=dict(type="array", items=ANS, maxItems=3)),
+            schema,
             770,
         )
-        part = base["chapters"].setdefault(key, dict(passed=[], remove=[], proposed=0))
         part["retain"] = [n for n in reply.get("keep", []) if type(n) is int and n in old]
         more = decision_rows(ch, reply, pool, data)
         tests = {
@@ -810,10 +1109,10 @@ async def reconcile(client, docs, data, memo, peers, progress, base):
                 [[pool[n - 1]["kind"], pool[n - 1]["text"]] for n in x["refs"]],
             ]
             for i, x in more.items()
-            if i and check_item(ch, i, x["text"], x["sources"])
+            if i in labels and check_item(ch, i, x["text"], x["sources"])
         }
         if not tests:
-            continue
+            return
         verdict = await dp.ask(
             client,
             "accept." + key,
@@ -825,6 +1124,8 @@ async def reconcile(client, docs, data, memo, peers, progress, base):
         for i in tests:
             if verdict.get(i) is True:
                 part["passed"].append(dict(more[int(i)], number=int(i)))
+
+    await review_parallel.ordered(memo["chapters"], one)
     return base
 
 
@@ -832,8 +1133,16 @@ def observations(ch, data, record):
     """Use verified primary structures in place of unsupported model inferences."""
     key = ch["id"]
 
+    protected = set()
+    if record.get("keep_verified"):
+        from .fact_ledger import pinned
+
+        protected = pinned(ch, data)
+
     def partial(n, text, refs):
-        replace_check(ch, n, dict(text=text, sources=refs))
+        # A suggestion cannot replace a verified answer. Vetoes and calculations still apply.
+        if n not in protected:
+            replace_check(ch, n, dict(text=text, sources=refs))
 
     def unknown(n):
         if len(ch["checks"]) >= n:
@@ -1013,62 +1322,63 @@ async def interpret(client, data, memo, record, progress):
         raise ValueError("unbound source set")
     candidates = {}
     tests = {}
+    from . import review_parallel
+
+    inputs = {}
+    groups = {}
     for ch in copy["chapters"]:
         key = ch["id"]
         rows = [
-            x
-            for x in ch["lines"] + ch["checks"]
+            x for x in ch["lines"] + ch["checks"]
             if x.get("sources") and not x.get("missing") and not x.get("topic")
+            and not x.get("lead_only")
         ]
         if not rows:
             continue
         progress("Проверяем значение для сделки · " + ch["title"])
-        payload = dict(
+        groups[key] = rows
+        inputs[key] = dict(
             section=RULES["topics"][key], observations={i: r["text"] for i, r in enumerate(rows, 1)}
         )
-        out = await dp.ask(
-            client,
-            "scenario." + key,
-            "interpret",
-            payload,
-            d.fields(text=d.STRING, refs=dict(IDS, maxItems=2)),
-            355,
-        )
-        text = out.get("text")
-        if (
-            not isinstance(text, str)
-            or not text.startswith(("Проверьте ", "Сравните ", "Запросите ", "Уточните "))
-            or len(text) > 350
-            or not text.endswith(".")
-        ):
-            continue
-        if (
-            MISLEADING.search(text)
-            or UNSAFE.search(text)
-            or re.search(
-                r"\d|[а-яё][a-z]|[a-z][а-яё]|[\[\]<>]|[;:]|(?:https?://)|[\u3400-\u9fff]", text
-            )
-        ):
-            continue
+    replies = await dp.grouped(
+        client, "scenario", "interpret", inputs,
+        d.fields(text=d.STRING, refs=dict(IDS, maxItems=2)),
+        355,
+    )
+
+    async def one(ch):
+        key = ch["id"]
+        rows = groups.get(key, [])
+        out = replies.get(key, {})
+        text = dp.insight_text(out.get("text"))
         refs = out.get("refs")
         if not isinstance(refs, list) or not 1 <= len(refs) <= 2:
-            continue
+            return None
         matched = [dp.select(rows, i) for i in refs]
         if not all(matched):
-            continue
-        given = [dict(quote=r["text"]) for r in matched]
-        if not dp.text_ok(text, given):
-            continue
+            return None
+        text = await dp.prepare_insight(client, key, text, matched)
+        if not text:
+            return None
         sources = []
         for row in matched:
             for src in row["sources"]:
                 if src not in sources:
                     sources.append(src)
-        tests[key] = [ch["title"], text, [r["text"] for r in matched]]
-        candidates[key] = dict(title="Проверка перед решением", text=text, sources=sources)
+        test = [ch["title"], text, [r["text"] for r in matched]]
+        return key, test, dict(title="Проверка перед решением", text=text, sources=sources)
+
+    for outcome in await review_parallel.ordered(copy["chapters"], one):
+        if outcome:
+            key, test, proposal = outcome
+            tests[key] = test
+            candidates[key] = proposal
     insights = {}
-    for i in range(0, len(tests), 3):
-        group = {k: tests[k] for k in list(tests)[i : i + 3]}
+    from . import report_schedule
+
+    width = 6 if report_schedule.ledger() else 3
+    for i in range(0, len(tests), width):
+        group = {k: tests[k] for k in list(tests)[i : i + width]}
         passed = await dp.ask(
             client,
             f"scenarios.{i}",
